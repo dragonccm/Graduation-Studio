@@ -1,0 +1,46 @@
+# Dependencies
+node_modules/
+**/node_modules/
+
+# Build output
+dist/
+**/dist/
+build/
+
+# Env files
+.env
+.env.*
+!.env.example
+
+# Logs
+*.log
+npm-debug.log*
+uploads/*.log
+
+# Uploads (runtime student data — keep dir, ignore contents)
+uploads/*
+!uploads/.gitkeep
+
+# Generated reports / student data exports (contain PII, not source)
+*.csv
+*.xlsx
+!template/*.csv
+!template/*.xlsx
+
+# Fonts (downloaded at build/runtime)
+frontend/src/assets/fonts/*
+!frontend/src/assets/fonts/.gitkeep
+
+# Prisma
+backend/prisma/*.db
+
+# Editor / OS
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# Test / coverage
+coverage/
+*.tsbuildinfo

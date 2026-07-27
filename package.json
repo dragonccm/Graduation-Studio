@@ -1,0 +1,30 @@
+{
+  "name": "graduation-banner-generator",
+  "private": true,
+  "workspaces": [
+    "frontend",
+    "backend"
+  ],
+  "scripts": {
+    "dev": "npm run infra:up && concurrently --kill-others-on-fail --names WEB,API --prefix-colors cyan,green \"npm run dev:web\" \"npm run dev:api\"",
+    "dev:web": "npm run dev -w frontend",
+    "dev:api": "npm run start:dev -w backend",
+    "infra:up": "node scripts/ensure-redis.mjs",
+    "infra:down": "docker compose down",
+    "build": "npm run build -w frontend && npm run build -w backend",
+    "db:generate": "npm run prisma:generate -w backend",
+    "test:queue": "node --env-file=.env node_modules/tsx/dist/cli.mjs backend/tests/queue-recovery-smoke.ts",
+    "test:student-api": "node node_modules/tsx/dist/cli.mjs --tsconfig backend/tsconfig.json backend/tests/external-student-api-smoke.ts",
+    "test:outfits": "node --env-file=.env node_modules/tsx/dist/cli.mjs backend/tests/outfit-synthesis-smoke.ts",
+    "test:classify": "node --env-file=.env node_modules/tsx/dist/cli.mjs backend/tests/outfit-classifier-smoke.ts",
+    "test:canvas": "node node_modules/tsx/dist/cli.mjs --tsconfig backend/tsconfig.json backend/tests/banner-canvas-smoke.ts",
+    "test:photos": "node --env-file=.env node_modules/tsx/dist/cli.mjs --tsconfig backend/tsconfig.json backend/tests/student-photo-import-smoke.ts",
+    "test:api": "node --env-file=.env node_modules/tsx/dist/cli.mjs backend/tests/auth-rbac-smoke.ts && node --env-file=.env node_modules/tsx/dist/cli.mjs backend/tests/workflow-smoke.ts && node --env-file=.env node_modules/tsx/dist/cli.mjs backend/tests/review-export-smoke.ts"
+  },
+  "dependencies": {
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.3"
+  }
+}

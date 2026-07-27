@@ -1,0 +1,24 @@
+{
+  "name": "@graduation-banner/web",
+  "private": true,
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@fontsource-variable/momo-trust-sans": "^5.2.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "lucide-react": "^1.24.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "react-router-dom": "^7.18.1",
+    "vite": "^6.0.7"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.3",
+    "@types/react-dom": "^19.0.2",
+    "prettier": "^3.9.5",
+    "typescript": "~5.7.2"
+  }
+}

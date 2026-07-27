@@ -1,0 +1,275 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("POSTGRES_URL")
+}
+
+enum CampaignStatus {
+  DRAFT
+  READY
+  PROCESSING
+  COMPLETED
+}
+
+enum AssetRole {
+  /// Ảnh mẫu thành phẩm: bố cục/phong cách banner mong muốn.
+  TEMPLATE
+  /// Ảnh mẫu áo blouse của trường, dùng làm tham chiếu khi ghép áo.
+  BLOUSE_TEMPLATE
+  /// Ảnh mẫu lễ phục tốt nghiệp của trường, dùng làm tham chiếu khi ghép áo.
+  GRADUATION_TEMPLATE
+  DIPLOMA_TEMPLATE
+  BLOUSE
+  GRADUATION
+  CASUAL
+  UNCLASSIFIED
+}
+
+enum AssetOrigin {
+  UPLOADED
+  SYNTHESIZED
+}
+
+enum JobSlot {
+  BANNER
+  OUTFIT_BLOUSE
+  OUTFIT_GRADUATION
+}
+
+enum BatchKind {
+  BANNER
+  OUTFIT
+}
+
+enum BatchStatus {
+  READY
+  QUEUED
+  PROCESSING
+  PAUSED
+  COMPLETED
+  FAILED
+}
+
+enum GenerationStatus {
+  DRAFT
+  QUEUED
+  CREATING
+  PENDING
+  DOWNLOADING
+  AUTO_CHECK
+  GENERATED
+  REVIEW_REQUIRED
+  SUSPICIOUS
+  APPROVED
+  REJECTED
+  FAILED
+}
+
+enum ReviewDecision {
+  APPROVED
+  REJECTED
+  SUSPICIOUS
+}
+
+enum UserRole {
+  ADMIN
+  OPERATOR
+  REVIEWER
+}
+
+model User {
+  id           String   @id @default(cuid())
+  email        String   @unique
+  name         String
+  passwordHash String
+  role         UserRole @default(REVIEWER)
+  active       Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([active, role])
+}
+
+model Campaign {
+  id               String       @id @default(cuid())
+  name             String
+  faculty          String
+  prompt           String
+  blousePrompt     String       @default("")
+  graduationPrompt String       @default("")
+  aspectRatio String            @default("3:4")
+  status      CampaignStatus    @default(DRAFT)
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  students    Student[]
+  assets      Asset[]
+  batches     GenerationBatch[]
+  jobs        GenerationJob[]
+
+  @@index([status, createdAt])
+}
+
+model Student {
+  id                  String          @id @default(cuid())
+  studentCode         String
+  fullName            String
+  className           String?
+  externalRecordId    String?
+  /// Tên khoa. API sinh viên không trả field này nên thường để trống.
+  faculty             String?
+  /// Năm khóa (niên khóa). API trả ở field tên `khoa` — không phải tên khoa.
+  cohortYear          Int?
+  major               String?
+  ceremonyYear        Int?
+  attending           Boolean?
+  registrationStatus  String?
+  photoUrl            String?
+  photoEditPreference String?
+  recordSource        String?
+  /// Snapshot toàn bộ payload sau khi map chuẩn; không phụ thuộc API nguồn còn sống.
+  sourceData          Json?
+  blouseFileName      String?
+  graduationFileName  String?
+  consentConfirmedAt  DateTime?
+  consentSource       String?
+  campaignId          String
+  campaign            Campaign        @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  assets              Asset[]
+  jobs                GenerationJob[]
+  createdAt           DateTime        @default(now())
+  updatedAt           DateTime        @updatedAt
+
+  @@unique([campaignId, studentCode])
+  @@index([campaignId, className])
+  @@index([campaignId, ceremonyYear])
+  @@index([campaignId, major])
+}
+
+model Asset {
+  id         String      @id @default(cuid())
+  fileName   String
+  path       String
+  mimeType   String
+  size       Int
+  checksum   String
+  role       AssetRole
+  origin     AssetOrigin @default(UPLOADED)
+  // "ai" | "operator"; null khi ảnh chưa được gán nhãn lần nào.
+  classifiedBy             String?
+  classificationConfidence Float?
+  // Ảnh ghép: trỏ về ảnh nguồn đã dùng để sinh ra nó.
+  sourceAssetId String?
+  sourceAsset   Asset?    @relation("OutfitSource", fields: [sourceAssetId], references: [id], onDelete: SetNull)
+  derivedAssets Asset[]   @relation("OutfitSource")
+  campaignId String
+  studentId  String?
+  campaign   Campaign    @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  student    Student?    @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  jobs       GenerationJob[] @relation("JobSourceAsset")
+  createdAt  DateTime    @default(now())
+
+  // Không unique theo [studentId, role]: một sinh viên có thể có nhiều ảnh
+  // UNCLASSIFIED cùng lúc. "Mỗi vai chỉ một ảnh dùng được" do service giữ.
+  @@index([studentId, role])
+  @@index([campaignId, role])
+}
+
+model GenerationBatch {
+  id            String          @id @default(cuid())
+  name          String
+  kind          BatchKind       @default(BANNER)
+  status        BatchStatus     @default(READY)
+  campaignId    String
+  totalJobs     Int             @default(0)
+  completedJobs Int             @default(0)
+  failedJobs    Int             @default(0)
+  campaign      Campaign        @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  jobs          GenerationJob[]
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  @@index([campaignId, status])
+}
+
+model GenerationJob {
+  id              String             @id @default(cuid())
+  campaignId      String
+  studentId       String
+  batchId         String
+  status          GenerationStatus   @default(DRAFT)
+  slot            JobSlot            @default(BANNER)
+  // Job ghép áo: ảnh nguồn được ghép áo lên. Null với job banner.
+  sourceAssetId   String?
+  sourceAsset     Asset?             @relation("JobSourceAsset", fields: [sourceAssetId], references: [id], onDelete: SetNull)
+  prompt          String
+  provider        String             @default("imagefx")
+  model           String             @default("NARWHAL")
+  mediaId         String?            @unique
+  outputPath      String?
+  autoCheckResult Json?
+  attempt         Int                @default(0)
+  error           String?
+  assignedTo      String?
+  lockExpiresAt   DateTime?
+  createdAt       DateTime           @default(now())
+  updatedAt       DateTime           @updatedAt
+  campaign        Campaign           @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  student         Student            @relation(fields: [studentId], references: [id], onDelete: Cascade)
+  batch           GenerationBatch    @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  outputs         GenerationOutput[]
+  reviews         Review[]
+
+  // slot không rỗng nên ràng buộc này vẫn chặn job trùng vai. Dùng
+  // target_role cho phép NULL sẽ mất tác dụng vì Postgres coi NULL là khác nhau.
+  @@unique([batchId, studentId, slot])
+  @@index([campaignId, status])
+  @@index([batchId, status])
+}
+
+model GenerationOutput {
+  id        String        @id @default(cuid())
+  jobId     String
+  path      String
+  mimeType  String
+  size      Int
+  checksum  String
+  width     Int
+  height    Int
+  job       GenerationJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  reviews   Review[]
+  createdAt DateTime      @default(now())
+
+  @@index([jobId, createdAt])
+}
+
+model Review {
+  id            String           @id @default(cuid())
+  jobId         String
+  outputId      String
+  decision      ReviewDecision
+  reason        String?
+  reviewer      String
+  assignedTo    String?
+  lockExpiresAt DateTime?
+  job           GenerationJob    @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  output        GenerationOutput @relation(fields: [outputId], references: [id], onDelete: Cascade)
+  createdAt     DateTime         @default(now())
+
+  @@index([jobId, createdAt])
+  @@index([assignedTo, lockExpiresAt])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actor      String
+  action     String
+  entityType String
+  entityId   String
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, entityId, createdAt])
+}

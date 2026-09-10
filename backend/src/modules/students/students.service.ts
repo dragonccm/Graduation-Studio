@@ -18,10 +18,12 @@ import { createStandardizedStudentWorkbook } from "../exports/delivery-workbook"
 import { ImportExternalStudentsDto } from "./dto/import-external-students.dto";
 import {
   canGenerateBanner,
+  canPreparePhoto,
   groupMajors,
   majorKey,
   type ExternalStudentRecord,
   type ExternalStudentSummary,
+  type RegistrationPeriod,
 } from "./external-student-api.types";
 
 @Injectable()
@@ -67,15 +69,20 @@ export class StudentsService {
     // bypassCache bắt buộc: photoUrl sắp được dùng để tải ảnh ngay bên dưới,
     // và link MinIO hết hạn sau vài phút. Cache 5 phút của danh sách (dùng cho
     // màn hình xem trước) là quá lâu để tin cậy cho việc tải file.
-    const { all, eligible, summary } = await this.getExternalCandidates({
+    const { all, eligible, summary, periods } = await this.getExternalCandidates({
       bypassCache: true,
+      periodId: dto.periodId,
     });
-    if (eligible.length === 0) {
+    const preparable = all.filter(canPreparePhoto);
+    if (preparable.length === 0) {
       throw new BadRequestException(
         "API không có sinh viên nào vừa tham dự, có ảnh và cho phép chỉnh sửa ảnh.",
       );
     }
-    const matched = this.filterByMajor(eligible, dto.majors);
+    const matched = this.filterByMajor(
+      preparable.filter(canGenerateBanner),
+      dto.majors,
+    );
     if (matched.length === 0) {
       throw new BadRequestException(
         "Không có sinh viên nào thuộc các ngành đã chọn. Hãy chọn lại ngành cần nhập.",
@@ -85,21 +92,21 @@ export class StudentsService {
     // người, chạy lại nhập 10 người KẾ TIẾP, không nhập trùng. Sắp theo mã sinh
     // viên để thứ tự ổn định giữa các lần.
     const existingCodes = await this.students.findExistingCodes(campaignId);
-    const remaining = matched
+    const remaining = preparable
       .filter((student) => !existingCodes.has(student.studentCode))
       .sort((a, b) => a.studentCode.localeCompare(b.studentCode, "vi"));
-    if (remaining.length === 0) {
+    if (remaining.length === 0 && matched.length === 0) {
       throw new BadRequestException(
         "Mọi sinh viên thuộc ngành đã chọn đều đã được nhập vào đợt này.",
       );
     }
-    const selected = dto.limit ? remaining.slice(0, dto.limit) : remaining;
-    const skippedByLimit = remaining.length - selected.length;
-    if (selected.length > 3000) {
-      throw new BadRequestException(
-        `Có ${selected.length.toLocaleString("vi-VN")} sinh viên thuộc ngành đã chọn, vượt giới hạn 3.000 sinh viên mỗi đợt.`,
-      );
-    }
+    const selected = remaining;
+    const aiSelected = dto.limit ? matched.slice(0, dto.limit) : matched;
+    const skippedByLimit = matched.length - aiSelected.length;
+    await this.students.replaceGraduationAiScope(
+      campaignId,
+      aiSelected.map((student) => student.studentCode),
+    );
     const imported = await this.import(campaignId, {
       consentSource:
         "API đăng ký tốt nghiệp: sinh viên cho phép chỉnh sửa ảnh",
@@ -110,7 +117,7 @@ export class StudentsService {
         // API chỉ trả một ảnh và không nói ảnh đó là áo gì, nên không khai
         // sẵn tên file cho vai nào cả. Ảnh tải lên khớp theo mã sinh viên, và
         // bước Ghép áo quyết định vai của ảnh đó.
-        consentConfirmed: true,
+        consentConfirmed: student.photoEditPreference === "allow_edit",
         externalRecordId: student.externalRecordId,
         major: student.major,
         ...(student.cohortYear === null
@@ -160,20 +167,30 @@ export class StudentsService {
         // Ghi lại rõ đã bỏ qua bao nhiêu và vì sao: không ai bị loại mà không
         // có dấu vết. skippedByMajor = do khác ngành; skippedByLimit = do đã đủ
         // số N lần này, còn lại chờ lần nhập sau.
-        skippedByMajor: eligible.length - matched.length,
+        skippedByMajor: 0,
         skippedByLimit,
         limit: dto.limit ?? null,
         majors: dto.majors ?? "tất cả",
+        periodId: dto.periodId ?? "tất cả",
         photosDownloaded: photos.downloaded,
         photosFailed: photos.failed,
       },
     );
     return {
-      ...imported,
+      count: selected.length,
+      items: await this.students.findByCodes(
+        campaignId,
+        preparable.map((student) => student.studentCode),
+      ),
       summary,
+      periods,
       majors: groupMajors(all),
-      selectedEligible: selected.length,
-      skippedByMajor: eligible.length - matched.length,
+      selectedEligible: aiSelected.length,
+      aiStudentIds: (await this.students.findByCodes(
+        campaignId,
+        aiSelected.map((student) => student.studentCode),
+      )).map((student) => student.id),
+      skippedByMajor: 0,
       skippedByLimit,
       photos,
     };
@@ -191,7 +208,9 @@ export class StudentsService {
 
   async listExternal(campaignId: string, query: ListExternalStudentsDto) {
     await this.ensureCampaign(campaignId);
-    const { all, summary } = await this.getExternalCandidates();
+    const { all, summary, periods } = await this.getExternalCandidates({
+      periodId: query.periodId,
+    });
     const majors = query.majors
       ?.split(",")
       .map((value) => value.trim())
@@ -222,6 +241,7 @@ export class StudentsService {
     const pageSize = Math.min(100, Math.max(1, query.pageSize));
     return {
       summary,
+      periods,
       // Trả kèm danh sách ngành với trang đầu để UI chỉ cần một lần gọi API
       // khi người vận hành bắt đầu xem dữ liệu nguồn.
       majors: groupMajors(all),
@@ -235,24 +255,35 @@ export class StudentsService {
   }
 
   /** Đóng gói ảnh nguồn còn hiệu lực cùng manifest CSV cho đúng ngành đã chọn. */
-  async createExternalSourcePackage(campaignId: string, majors: string[]) {
-    return this.createSourcePackage(campaignId, majors, false);
+  async createExternalSourcePackage(
+    campaignId: string,
+    majors: string[],
+    periodId?: string,
+  ) {
+    return this.createSourcePackage(campaignId, majors, false, periodId);
   }
 
   /** Xuất đối soát đầy đủ: CSV luôn có mọi hồ sơ, ảnh chỉ có khi API cung cấp. */
-  async createFullExternalSourcePackage(campaignId: string) {
-    return this.createSourcePackage(campaignId, [], true);
+  async createFullExternalSourcePackage(
+    campaignId: string,
+    periodId?: string,
+  ) {
+    return this.createSourcePackage(campaignId, [], true, periodId);
   }
 
   private async createSourcePackage(
     campaignId: string,
     majors: string[],
     includeAllRecords: boolean,
+    periodId?: string,
   ) {
     await this.ensureCampaign(campaignId);
     // Lấy mới các URL ký số, tránh đóng gói thất bại vì cache của màn hình xem
     // trước đã hết hạn sau vài phút.
-    const { all } = await this.getExternalCandidates({ bypassCache: true });
+    const { all } = await this.getExternalCandidates({
+      bypassCache: true,
+      periodId,
+    });
     const selected = (includeAllRecords
       ? this.filterByMajor(all, majors)
       : this.filterByMajor(all, majors).filter(canGenerateBanner))
@@ -408,12 +439,14 @@ export class StudentsService {
 
   private async getExternalCandidates(options?: {
     bypassCache?: boolean;
+    periodId?: string;
   }): Promise<{
     all: ExternalStudentRecord[];
     eligible: ExternalStudentRecord[];
     summary: ExternalStudentSummary;
+    periods: RegistrationPeriod[];
   }> {
-    const all = await this.externalApi.list(options);
+    const { items: all, periods } = await this.externalApi.list(options);
     const eligible = all.filter(canGenerateBanner);
     const years = [...new Set(all.map((student) => student.ceremonyYear))].filter(
       (year): year is number => year !== null,
@@ -421,9 +454,11 @@ export class StudentsService {
     return {
       all,
       eligible,
+      periods,
       summary: {
         total: all.length,
         attending: all.filter((student) => student.attending).length,
+        canPreparePhoto: all.filter(canPreparePhoto).length,
         canEditPhoto: all.filter(
           (student) => student.photoEditPreference === "allow_edit",
         ).length,

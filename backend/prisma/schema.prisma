@@ -60,12 +60,19 @@ enum GenerationStatus {
   PENDING
   DOWNLOADING
   AUTO_CHECK
+  CUTOUT_PROCESSING
   GENERATED
   REVIEW_REQUIRED
   SUSPICIOUS
   APPROVED
   REJECTED
   FAILED
+}
+
+enum OutputKind {
+  GENERATED
+  CUTOUT
+  FRAMED
 }
 
 enum ReviewDecision {
@@ -128,6 +135,8 @@ model Student {
   registrationStatus  String?
   photoUrl            String?
   photoEditPreference String?
+  /// Server-side selection for the graduation AI workflow. Never stored in browser state.
+  graduationAiSelected Boolean       @default(false)
   recordSource        String?
   /// Snapshot toàn bộ payload sau khi map chuẩn; không phụ thuộc API nguồn còn sống.
   sourceData          Json?
@@ -146,6 +155,7 @@ model Student {
   @@index([campaignId, className])
   @@index([campaignId, ceremonyYear])
   @@index([campaignId, major])
+  @@index([campaignId, graduationAiSelected])
 }
 
 model Asset {
@@ -232,6 +242,7 @@ model GenerationJob {
 model GenerationOutput {
   id        String        @id @default(cuid())
   jobId     String
+  kind      OutputKind    @default(GENERATED)
   path      String
   mimeType  String
   size      Int
@@ -242,6 +253,7 @@ model GenerationOutput {
   reviews   Review[]
   createdAt DateTime      @default(now())
 
+  @@index([jobId, kind, createdAt])
   @@index([jobId, createdAt])
 }
 

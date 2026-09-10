@@ -1,4 +1,4 @@
-import { AssetRole, GenerationStatus, JobSlot, ReviewDecision } from "@prisma/client";
+import { AssetOrigin, AssetRole, GenerationStatus, JobSlot, OutputKind, ReviewDecision } from "@prisma/client";
 import type { MultipartFile } from "@fastify/multipart";
 import sharp from "sharp";
 import { InjectQueue } from "@nestjs/bullmq";
@@ -41,6 +41,7 @@ export class ReviewsService {
     @Inject(ConfigService) private readonly config: ConfigService,
     @Inject(BatchesService) private readonly batches: BatchesService,
     @InjectQueue("image-generation") private readonly queue: Queue,
+    @InjectQueue("cutout") private readonly cutoutQueue: Queue,
     @Inject(BannerComparisonService)
     private readonly bannerComparison: BannerComparisonService,
     @Inject(PromptRefinerService)
@@ -48,8 +49,11 @@ export class ReviewsService {
   ) {}
 
   async list(campaignId: string, query: ListReviewsDto) {
-    const page = Math.max(1, Number(query.page));
-    const pageSize = Math.min(100, Math.max(1, Number(query.pageSize)));
+    // Fastify may omit optional query keys entirely, bypassing the DTO field
+    // initializer. Keep the review queue usable when the client relies on
+    // its documented defaults.
+    const page = Math.max(1, Number(query.page ?? 1));
+    const pageSize = Math.min(100, Math.max(1, Number(query.pageSize ?? 50)));
     const result = await this.reviews.list(
       campaignId,
       query.reviewer,
@@ -61,12 +65,40 @@ export class ReviewsService {
     );
     return {
       ...result,
-      items: await Promise.all(result.items.map(async (job) => ({
-        ...job,
-        output: job.outputs[0]
+      items: await Promise.all(result.items.map(async (job) => {
+        const isOriginalUsed = Boolean(job.sourceAsset && job.outputPath === job.sourceAsset.path);
+        const sourceCutout = job.student.assets.find(
+          (a) => a.origin === AssetOrigin.SYNTHESIZED && a.sourceAssetId,
+        );
+        const generated = isOriginalUsed
+          ? (job.outputs.find((o) => o.path === job.outputPath) ?? job.outputs.find((o) => o.kind === OutputKind.GENERATED) ?? job.outputs[0])
+          : (job.outputs.find((o) => o.kind === OutputKind.GENERATED) ?? job.outputs[0]);
+        const cutout = isOriginalUsed && sourceCutout
           ? {
-              ...job.outputs[0],
-              url: await this.storage.downloadUrl(job.outputs[0].path),
+              id: sourceCutout.id,
+              jobId: job.id,
+              kind: OutputKind.CUTOUT,
+              path: sourceCutout.path,
+              mimeType: sourceCutout.mimeType,
+              size: sourceCutout.size,
+              width: 600,
+              height: 900,
+              checksum: sourceCutout.checksum,
+              createdAt: sourceCutout.createdAt,
+            }
+          : (job.outputs.find((o) => o.kind === OutputKind.CUTOUT) ?? null);
+        return {
+        ...job,
+        output: generated
+          ? {
+              ...generated,
+              url: await this.storage.downloadUrl(generated.path),
+            }
+          : null,
+        cutoutOutput: cutout
+          ? {
+              ...cutout,
+              url: await this.storage.downloadUrl(cutout.path),
             }
           : null,
         sourcePhoto: job.sourceAsset
@@ -107,7 +139,8 @@ export class ReviewsService {
             }
           : null,
         outputs: undefined,
-      }))),
+      };
+      })),
     };
   }
 
@@ -197,6 +230,21 @@ export class ReviewsService {
       width: meta.width,
       height: meta.height,
     });
+    // Tự động tách nền ngay cho ảnh tải lên thủ công để ảnh cutout luôn đồng bộ
+    try {
+      await this.cutoutQueue.add(
+        "cutout",
+        { generationId: job.id, imagePath: stored.path },
+        {
+          jobId: `cutout-manual-${job.id}-${Date.now()}`,
+          priority: 1,
+          removeOnComplete: 1000,
+          removeOnFail: 2000,
+        },
+      );
+    } catch {
+      // Không chặn luồng nếu queue bận
+    }
     await this.audit.write(reviewer, "review.manual_upload", "generation_job", id, {
       path: stored.path,
       fileName: file.filename,
@@ -210,7 +258,11 @@ export class ReviewsService {
 
   async decide(id: string, dto: ReviewDecisionDto) {
     const job = await this.reviews.findForDecision(id);
-    if (!job || !job.outputs[0])
+    const primaryOutput =
+      job?.outputs.find((o) => o.kind === OutputKind.CUTOUT) ??
+      job?.outputs.find((o) => o.kind === OutputKind.GENERATED) ??
+      job?.outputs[0];
+    if (!job || !primaryOutput)
       throw new NotFoundException("Không tìm thấy ảnh cần duyệt.");
     if (dto.decision === ReviewDecision.REJECTED && !dto.reason?.trim())
       throw new BadRequestException("Phải chọn lý do khi loại ảnh.");
@@ -281,7 +333,7 @@ export class ReviewsService {
     }
     await this.reviews.decide(
       job,
-      job.outputs[0],
+      primaryOutput,
       dto.decision,
       dto.reviewer,
       promoteRole,

@@ -29,4 +29,8 @@ export class ImportExternalStudentsDto {
   @IsInt()
   @Min(1)
   limit?: number;
+
+  @IsOptional()
+  @IsString()
+  periodId?: string;
 }

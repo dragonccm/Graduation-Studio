@@ -3,6 +3,7 @@ import {
   AssetRole,
   GenerationStatus,
   JobSlot,
+  OutputKind,
   ReviewDecision,
 } from "@prisma/client";
 import { ConflictException, Inject, Injectable } from "@nestjs/common";
@@ -31,7 +32,12 @@ export class ReviewsRepository {
           ? GenerationStatus.SUSPICIOUS
           : tier === "approved"
             ? GenerationStatus.APPROVED
-            : GenerationStatus.REVIEW_REQUIRED,
+            : {
+                in: [
+                  GenerationStatus.REVIEW_REQUIRED,
+                  GenerationStatus.CUTOUT_PROCESSING,
+                ],
+              },
       ...(className ? { student: { className } } : {}),
       OR: [
         { assignedTo: null },
@@ -47,7 +53,7 @@ export class ReviewsRepository {
         skip: (page - 1) * pageSize,
         take: pageSize,
         include: {
-          outputs: { orderBy: { createdAt: "desc" }, take: 1 },
+          outputs: { orderBy: { createdAt: "desc" } },
           // Ảnh nguồn đã ghép áo lên: người duyệt cần đối chiếu mặt với ảnh này.
           sourceAsset: true,
           student: {
@@ -96,7 +102,11 @@ export class ReviewsRepository {
       where: {
         id,
         status: {
-          in: [GenerationStatus.REVIEW_REQUIRED, GenerationStatus.SUSPICIOUS],
+          in: [
+            GenerationStatus.REVIEW_REQUIRED,
+            GenerationStatus.CUTOUT_PROCESSING,
+            GenerationStatus.SUSPICIOUS,
+          ],
         },
         OR: [
           { assignedTo: null },
@@ -126,7 +136,7 @@ export class ReviewsRepository {
     return this.prisma.generationJob.findUnique({
       where: { id },
       include: {
-        outputs: { orderBy: { createdAt: "desc" }, take: 1 },
+        outputs: { orderBy: { createdAt: "desc" } },
         // Cần file ảnh gốc để có thể promote thẳng ảnh sinh viên thay cho ảnh AI.
         sourceAsset: true,
         campaign: { select: { prompt: true } },
@@ -179,7 +189,7 @@ export class ReviewsRepository {
     return this.prisma.generationJob.findUnique({
       where: { id },
       include: {
-        outputs: { orderBy: { createdAt: "desc" }, take: 1 },
+        outputs: { orderBy: { createdAt: "desc" } },
         student: {
           include: {
             assets: {
@@ -271,7 +281,12 @@ export class ReviewsRepository {
         where: {
           id: job.id,
           status: {
-            in: [GenerationStatus.REVIEW_REQUIRED, GenerationStatus.SUSPICIOUS],
+            in: [
+              GenerationStatus.REVIEW_REQUIRED,
+              GenerationStatus.CUTOUT_PROCESSING,
+              GenerationStatus.SUSPICIOUS,
+              GenerationStatus.REJECTED,
+            ],
           },
         },
         data: {
@@ -301,9 +316,33 @@ export class ReviewsRepository {
       // và outputPath trỏ sang nó, để duyệt lại/tải trang/xuất/đẩy API đều dùng
       // ảnh gốc chứ không phải ảnh AI cũ.
       if (replaceOutput) {
-        await transaction.generationOutput.create({
-          data: { jobId: job.id, ...replaceOutput },
+        await transaction.generationOutput.deleteMany({
+          where: { jobId: job.id },
         });
+        await transaction.generationOutput.create({
+          data: { jobId: job.id, kind: OutputKind.GENERATED, ...replaceOutput },
+        });
+        const sourceCutout = await transaction.asset.findFirst({
+          where: {
+            studentId: job.studentId,
+            origin: AssetOrigin.SYNTHESIZED,
+            sourceAssetId: { not: null },
+          },
+        });
+        if (sourceCutout) {
+          await transaction.generationOutput.create({
+            data: {
+              jobId: job.id,
+              kind: OutputKind.CUTOUT,
+              path: sourceCutout.path,
+              mimeType: sourceCutout.mimeType,
+              width: 600,
+              height: 900,
+              size: sourceCutout.size,
+              checksum: sourceCutout.checksum,
+            },
+          });
+        }
         await transaction.generationJob.update({
           where: { id: job.id },
           data: { outputPath: replaceOutput.path },

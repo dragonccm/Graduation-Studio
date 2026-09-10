@@ -33,9 +33,17 @@ export type ExternalStudentRecord = {
   emsStatusUpdatedAt: string;
 };
 
+export type RegistrationPeriod = {
+  id: string;
+  name: string;
+  dateRange: string;
+  count: number;
+};
+
 export type ExternalStudentSummary = {
   total: number;
   attending: number;
+  canPreparePhoto: number;
   canEditPhoto: number;
   eligible: number;
   skipped: number;
@@ -61,6 +69,11 @@ export function canGenerateBanner(student: ExternalStudentRecord) {
     student.photoEditPreference === "allow_edit" &&
     student.photoUrl.length > 0
   );
+}
+
+/** Photos are prepared for every attendee with an uploaded portrait. */
+export function canPreparePhoto(student: ExternalStudentRecord) {
+  return student.attending && student.photoUrl.length > 0;
 }
 
 /**

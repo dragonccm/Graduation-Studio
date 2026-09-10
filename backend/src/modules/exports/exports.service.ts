@@ -1,12 +1,16 @@
 import { once } from "node:events";
+import { mkdir, rm, writeFile } from "node:fs/promises";
+import { dirname, join, resolve } from "node:path";
 import {
   AssetOrigin,
   AssetRole,
   GenerationStatus,
   JobSlot,
+  OutputKind,
 } from "@prisma/client";
 import type { MultipartFile } from "@fastify/multipart";
 import { BadRequestException, Inject, Injectable } from "@nestjs/common";
+import { ConfigService } from "@nestjs/config";
 import { ZipArchive } from "archiver";
 import { PrismaService } from "../../common/prisma.service";
 import { StorageService } from "../../common/storage/storage.service";
@@ -27,6 +31,7 @@ export class ExportsService {
     @Inject(PrismaService) private readonly prisma: PrismaService,
     @Inject(StorageService) private readonly storage: StorageService,
     @Inject(AuditService) private readonly audit: AuditService,
+    @Inject(ConfigService) private readonly config: ConfigService,
     @Inject(ExternalStudentApiClient)
     private readonly studentApi: ExternalStudentApiClient,
   ) {}
@@ -123,8 +128,8 @@ export class ExportsService {
   async create(campaignId: string, onlySlot?: JobSlot) {
     const jobSlots = onlySlot
       ? [onlySlot]
-      : [JobSlot.BANNER, JobSlot.OUTFIT_GRADUATION];
-    const packageLabel = onlySlot === JobSlot.OUTFIT_GRADUATION
+      : [JobSlot.OUTFIT_GRADUATION];
+    const packageLabel = onlySlot === JobSlot.OUTFIT_GRADUATION || !onlySlot
       ? "le-phuc"
       : "goi-cuu-ho";
     const students = await this.prisma.student.findMany({
@@ -132,7 +137,7 @@ export class ExportsService {
       orderBy: [{ className: "asc" }, { studentCode: "asc" }],
       include: {
         assets: {
-          where: { origin: AssetOrigin.UPLOADED, role: { in: SOURCE_ROLES } },
+          where: { role: { in: SOURCE_ROLES } },
           orderBy: { createdAt: "asc" },
         },
         jobs: {
@@ -141,7 +146,7 @@ export class ExportsService {
           orderBy: { updatedAt: "desc" },
           include: {
             batch: { select: { id: true, name: true, status: true } },
-            outputs: { orderBy: { createdAt: "desc" }, take: 1 },
+            outputs: { orderBy: { createdAt: "desc" } },
             reviews: { orderBy: { createdAt: "desc" }, take: 1 },
           },
         },
@@ -152,8 +157,33 @@ export class ExportsService {
         "Chưa có dữ liệu sinh viên để xuất gói cứu hộ.",
       );
 
+    if (onlySlot === JobSlot.OUTFIT_GRADUATION || !onlySlot) {
+      const notReady = students.filter((student) => {
+        const hasSourceCutout = student.assets.some(
+          (asset) => asset.origin === AssetOrigin.SYNTHESIZED && asset.sourceAssetId,
+        );
+        if (!student.assets.some((asset) => asset.origin === AssetOrigin.UPLOADED)) return false;
+        return !hasSourceCutout && !student.jobs.some((job) =>
+          job.outputs.some((output) => output.kind === OutputKind.CUTOUT),
+        );
+      });
+      if (notReady.length) {
+        const sample = notReady
+          .slice(0, 8)
+          .map((student) => student.studentCode)
+          .join(", ");
+        throw new BadRequestException(
+          `Chưa thể bàn giao: ${notReady.length} sinh viên có ảnh nhưng chưa tách nền` +
+            `${sample ? ` (${sample}${notReady.length > 8 ? ", …" : ""})` : ""}. ` +
+            "Hãy hoàn tất hàng đợi tách nền trong Studio rồi xuất lại.",
+        );
+      }
+    }
+
     const createdAt = new Date().toISOString();
     const relativePath = `${campaignId}/exports/${packageLabel}-${Date.now()}.zip`;
+    const handoffDir = this.handoffMirrorDir();
+    if (handoffDir) await this.resetHandoffDir(handoffDir);
     const archive = new ZipArchive({ zlib: { level: 1 } });
     const saved = this.storage.saveStream(relativePath, archive);
     const deliveryRows: DeliveryWorkbookRow[] = [];
@@ -170,16 +200,36 @@ export class ExportsService {
       const currentJob = student.jobs[0];
       const outputJob =
         student.jobs.find(
-          (job) => job.status === GenerationStatus.APPROVED && job.outputs[0],
-        ) ?? student.jobs.find((job) => job.outputs[0]);
-      const output = outputJob?.outputs[0];
+          (job) => job.status === GenerationStatus.APPROVED && job.outputs.length,
+        ) ?? student.jobs.find((job) => job.outputs.length);
+      const uploadedAsset = student.assets.find((a) => a.origin === AssetOrigin.UPLOADED);
+      const isOriginalUsed =
+        Boolean(outputJob?.outputPath && uploadedAsset && outputJob.outputPath === uploadedAsset.path) ||
+        student.assets.some((a) => a.origin === AssetOrigin.SYNTHESIZED && a.classifiedBy === "reviewer:original");
+      const generatedOutput =
+        isOriginalUsed
+          ? (outputJob?.outputs.find((o) => o.path === outputJob.outputPath) ?? outputJob?.outputs[0])
+          : (outputJob?.outputs.find((o) => o.kind === OutputKind.GENERATED) ?? outputJob?.outputs[0]);
+      const cutoutOutput =
+        outputJob?.outputs.find((o) => o.kind === OutputKind.CUTOUT) ?? null;
+      // Gói cho PPT chỉ nhận PNG đã tách nền. Ảnh AI còn nền được giữ riêng
+      // trong anh-goc-ai để đối chiếu, không được âm thầm đưa lên slide.
+      const sourceCutout = student.assets.find(
+        (asset) => asset.origin === AssetOrigin.SYNTHESIZED && asset.sourceAssetId,
+      );
+      // For students using original photo or without editing consent,
+      // their Studio-produced source cutout is the handoff image.
+      const exportOutput = isOriginalUsed
+        ? (sourceCutout ?? cutoutOutput)
+        : (cutoutOutput ?? sourceCutout);
       const sourcePaths: string[] = [];
 
-      for (const [index, asset] of student.assets.entries()) {
+      const originalAssets = student.assets.filter((asset) => asset.origin === AssetOrigin.UPLOADED);
+      for (const [index, asset] of originalAssets.entries()) {
         const extension = this.extension(asset.path, "jpg");
         const sourceName = this.safeName(asset.fileName.replace(/\.[^.]+$/, ""));
         const sourcePath = `anh-cu/${className}/${studentCode}/${String(index + 1).padStart(2, "0")}-${asset.role.toLowerCase()}-${sourceName}.${extension}`;
-        if (await this.appendStoredFile(archive, asset.path, sourcePath, packageErrors)) {
+        if (await this.appendStoredFile(archive, asset.path, sourcePath, packageErrors, handoffDir)) {
           sourcePaths.push(sourcePath);
           sourcePhotos += 1;
         }
@@ -187,15 +237,19 @@ export class ExportsService {
 
       let newPhotoPath = "";
       let newPhotoUrl = "";
-      if (output) {
-        const extension = this.extension(output.path, "jpg");
+      if (exportOutput) {
+        const extension = "png";
         newPhotoPath = `anh-moi/${className}/${studentCode}.${extension}`;
-        if (await this.appendStoredFile(archive, output.path, newPhotoPath, packageErrors)) {
+        if (await this.appendStoredFile(archive, exportOutput.path, newPhotoPath, packageErrors, handoffDir)) {
           generatedImages += 1;
-          newPhotoUrl = await this.storage.downloadUrl(output.path).catch(() => "");
+          newPhotoUrl = await this.storage.downloadUrl(exportOutput.path).catch(() => "");
         } else {
           newPhotoPath = "";
         }
+      }
+      if (generatedOutput && cutoutOutput) {
+        const aiPath = `anh-goc-ai/${className}/${studentCode}.${this.extension(generatedOutput.path, "jpg")}`;
+        await this.appendStoredFile(archive, generatedOutput.path, aiPath, packageErrors, handoffDir);
       }
 
       if (currentJob?.status === GenerationStatus.APPROVED) approvedImages += 1;
@@ -223,7 +277,7 @@ export class ExportsService {
         sourceDataJson: student.sourceData ? JSON.stringify(student.sourceData) : "",
         originalPhotoPaths: sourcePaths.join("\n"),
         newPhotoPath,
-        newPhotoStoragePath: output?.path ?? "",
+        newPhotoStoragePath: exportOutput?.path ?? "",
         newPhotoUrl,
         generationJobId: currentJob?.id ?? "",
         batchId: currentJob?.batchId ?? "",
@@ -256,24 +310,61 @@ export class ExportsService {
       packageErrors,
       rows: deliveryRows,
     };
-    archive.append(
-      await createDeliveryWorkbook(campaignId, deliveryRows, {
-        createdAt,
+    const slotLabel =
+      onlySlot === JobSlot.OUTFIT_GRADUATION || !onlySlot
+        ? "OUTFIT_GRADUATION"
+        : String(onlySlot);
+    const handoffManifest = {
+      schemaVersion: 1,
+      exportedAt: createdAt,
+      campaignId,
+      slot: slotLabel,
+      packageLabel,
+      counts: {
+        students: students.length,
         sourcePhotos,
         generatedImages,
         approvedImages,
         failedJobs,
         resumableJobs,
         packageErrors: packageErrors.length,
-      }),
-      { name: "danh-sach-ban-giao.xlsx" },
-    );
-    archive.append(JSON.stringify(summary, null, 2), {
-      name: "trang-thai/checkpoint.json",
+      },
+      folders: {
+        anhCu: "anh-cu/",
+        anhMoi: "anh-moi/",
+        anhGocAi: "anh-goc-ai/",
+        workbook: "danh-sach-ban-giao.xlsx",
+        checkpoint: "trang-thai/checkpoint.json",
+      },
+      cutoutModel: this.config.get("CUTOUT_MODEL", "isnet-general-use"),
+      pptHandoffPath: "core/studio-handoff/",
+    };
+    const workbookBuffer = await createDeliveryWorkbook(campaignId, deliveryRows, {
+      createdAt,
+      sourcePhotos,
+      generatedImages,
+      approvedImages,
+      failedJobs,
+      resumableJobs,
+      packageErrors: packageErrors.length,
     });
-    archive.append(this.readme(summary, onlySlot), { name: "HUONG-DAN.txt" });
+    const checkpointJson = JSON.stringify(summary, null, 2);
+    const readmeText = this.readme(summary, onlySlot);
+    const manifestJson = JSON.stringify(handoffManifest, null, 2);
+
+    archive.append(workbookBuffer, { name: "danh-sach-ban-giao.xlsx" });
+    archive.append(checkpointJson, { name: "trang-thai/checkpoint.json" });
+    archive.append(readmeText, { name: "HUONG-DAN.txt" });
+    archive.append(manifestJson, { name: "handoff.manifest.json" });
     await archive.finalize();
     const stored = await saved;
+
+    if (handoffDir) {
+      await this.mirrorHandoffFile(handoffDir, "danh-sach-ban-giao.xlsx", workbookBuffer);
+      await this.mirrorHandoffFile(handoffDir, "trang-thai/checkpoint.json", Buffer.from(checkpointJson));
+      await this.mirrorHandoffFile(handoffDir, "HUONG-DAN.txt", Buffer.from(readmeText));
+      await this.mirrorHandoffFile(handoffDir, "handoff.manifest.json", Buffer.from(manifestJson));
+    }
 
     await this.audit.write("operator", "export.rescue_package", "campaign", campaignId, {
       students: students.length,
@@ -334,12 +425,14 @@ export class ExportsService {
     storagePath: string,
     archivePath: string,
     errors: Array<{ path: string; error: string }>,
+    handoffDir?: string | null,
   ) {
     try {
       const buffer = await this.storage.read(storagePath);
       const entryCompleted = once(archive, "entry");
       archive.append(buffer, { name: archivePath });
       await entryCompleted;
+      if (handoffDir) await this.mirrorHandoffFile(handoffDir, archivePath, buffer);
       return true;
     } catch (reason) {
       errors.push({
@@ -348,6 +441,23 @@ export class ExportsService {
       });
       return false;
     }
+  }
+
+  private handoffMirrorDir() {
+    const configured = this.config.get<string>("PPT_HANDOFF_DIR", "").trim();
+    if (!configured) return null;
+    return resolve(configured);
+  }
+
+  private async resetHandoffDir(handoffDir: string) {
+    await rm(handoffDir, { recursive: true, force: true });
+    await mkdir(handoffDir, { recursive: true });
+  }
+
+  private async mirrorHandoffFile(handoffDir: string, relativePath: string, content: Buffer) {
+    const target = join(handoffDir, relativePath);
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, content);
   }
 
   private checkpoint(job: {
@@ -387,9 +497,9 @@ export class ExportsService {
     packageErrors: Array<unknown>;
   }, onlySlot?: JobSlot) {
     return [
-      "GÓI CỨU HỘ VÀ BÀN GIAO DỮ LIỆU",
+      "GÓI BÀN GIAO STUDIO → PPT-TOOL",
       onlySlot === JobSlot.OUTFIT_GRADUATION
-        ? "Phạm vi: chỉ ảnh ghép lễ phục tốt nghiệp (không lấy banner)."
+        ? "Phạm vi: ảnh ghép lễ phục tốt nghiệp (không lấy banner)."
         : "Phạm vi: banner và ảnh ghép lễ phục mới nhất.",
       `Mã đợt: ${summary.campaignId}`,
       `Xuất lúc: ${summary.createdAt}`,
@@ -400,12 +510,24 @@ export class ExportsService {
       `Job có thể tiếp tục: ${summary.resumableJobs}`,
       `Tệp không đọc được khi đóng gói: ${summary.packageErrors.length}`,
       "",
-      "danh-sach-ban-giao.xlsx: dữ liệu đầy đủ để bàn giao.",
-      "anh-cu/: ảnh nguồn đã lưu trên hệ thống.",
-      "anh-moi/: ảnh đã tạo được, không phụ thuộc trạng thái duyệt.",
-      "trang-thai/checkpoint.json: snapshot kỹ thuật để đối chiếu trạng thái.",
+      "Cấu trúc thư mục:",
+      "  danh-sach-ban-giao.xlsx — danh sách đầy đủ + cột Ưu tiên chỉnh ảnh cho PPT-tool.",
+      "  handoff.manifest.json — metadata bàn giao (schemaVersion, counts, cutout model).",
+      "  anh-cu/ — ảnh gốc sinh viên đã nộp.",
+      "  anh-moi/ — ảnh bàn giao chính, luôn là PNG đã tách nền tại Studio.",
+      "  anh-goc-ai/ — ảnh AI có nền (chỉ khi đã có bản cắt nền).",
+      "  trang-thai/checkpoint.json — snapshot kỹ thuật để đối chiếu.",
       "",
-      "Để tiếp tục sau khi API khôi phục, dùng nút Khôi phục tác vụ dở dang.",
+      "Đưa sang PPT-tool:",
+      "  1. Giải nén vào PPT-tool/core/studio-handoff/ (hoặc bật PPT_HANDOFF_DIR để Studio tự sync).",
+      "  2. Chạy 1_DUNG_SLIDE_LE.bat — PPT-tool ưu tiên đọc studio-handoff trước gói cũ.",
+      "",
+      "PPT-tool xử lý:",
+      "  Có ảnh → khung vàng chung (mẫu lễ).",
+      "  Mọi sinh viên có ảnh → dùng anh-moi PNG đã tách nền từ Studio.",
+      "  Quyền chỉnh ảnh vẫn được giữ trong Excel để đối chiếu/audit.",
+      "  Không ảnh → chỉ hiện tên + ngành.",
+      "",
       "Checkpoint thật nằm trong cơ sở dữ liệu; không xóa DB hoặc thư mục uploads.",
     ].join("\r\n");
   }

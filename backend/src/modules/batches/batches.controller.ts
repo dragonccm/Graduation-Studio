@@ -19,7 +19,7 @@ export class BatchesController {
   list(@Param("campaignId") campaignId: string, @Query("kind") kind?: string) {
     return this.batches.list(
       campaignId,
-      kind?.toUpperCase() === BatchKind.OUTFIT ? BatchKind.OUTFIT : BatchKind.BANNER,
+      kind?.toUpperCase() === BatchKind.BANNER ? BatchKind.BANNER : BatchKind.OUTFIT,
     );
   }
 
@@ -37,9 +37,9 @@ export class BatchesController {
   ) {
     return this.batches.startAll(
       campaignId,
-      kind?.toUpperCase() === BatchKind.OUTFIT
-        ? BatchKind.OUTFIT
-        : BatchKind.BANNER,
+      kind?.toUpperCase() === BatchKind.BANNER
+        ? BatchKind.BANNER
+        : BatchKind.OUTFIT,
     );
   }
 

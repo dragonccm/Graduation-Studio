@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useState } from "react";
 import { ExternalLink, ImageOff, TriangleAlert } from "lucide-react";
 import type { ReviewAsset, ReviewItem } from "../../services/apiClient";
 
@@ -13,16 +14,23 @@ function ImagePanel({
   asset,
   label,
   primary = false,
+  checkerboard = false,
 }: {
   asset?: ReviewAsset | null;
   label: string;
   primary?: boolean;
+  checkerboard?: boolean;
 }) {
   return (
     <figure className={`review-image ${primary ? "primary" : ""}`}>
       <figcaption>{label}</figcaption>
       {asset ? (
-        <a href={asset.url} target="_blank" rel="noreferrer">
+        <a
+          href={asset.url}
+          target="_blank"
+          rel="noreferrer"
+          className={checkerboard ? "cutout-checkerboard" : undefined}
+        >
           <img
             src={asset.url}
             alt={label}
@@ -49,17 +57,64 @@ export function ReviewViewer({
   tier: "quick" | "detailed";
 }) {
   const isBanner = item.slot === "BANNER";
+  const hasCutout = !!item.cutoutOutput;
+  const [view, setView] = useState<"generated" | "cutout">("generated");
+  useEffect(() => {
+    setView("generated");
+  }, [item.id]);
+  const activeView = useMemo(() => {
+    if (view === "cutout" && item.cutoutOutput) return "cutout";
+    return "generated";
+  }, [item.cutoutOutput, view]);
+  const primaryAsset =
+    activeView === "cutout" ? item.cutoutOutput : item.output;
   const layout = item.autoCheckResult?.layout;
   const layoutIssues = layout?.issues
     .map((issue) => LAYOUT_ISSUE_LABELS[issue] ?? issue)
     .join(" · ");
   return (
     <div className={`review-viewer ${tier}`}>
-      <ImagePanel
-        asset={item.output}
-        label={isBanner ? "Banner cuối cần duyệt" : "Ảnh AI cần duyệt"}
-        primary
-      />
+      <div className="review-primary-stage">
+        {!isBanner && hasCutout && (
+          <div className="review-view-toggle" role="tablist" aria-label="Chế độ xem ảnh">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeView === "generated"}
+              className={activeView === "generated" ? "is-active" : ""}
+              onClick={() => setView("generated")}
+            >
+              Ảnh AI
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeView === "cutout"}
+              className={activeView === "cutout" ? "is-active" : ""}
+              onClick={() => setView("cutout")}
+            >
+              Cắt nền
+            </button>
+          </div>
+        )}
+        <ImagePanel
+          asset={primaryAsset}
+          label={
+            isBanner
+              ? "Banner cuối cần duyệt"
+              : activeView === "cutout"
+                ? "Ảnh đã cắt nền"
+                : "Ảnh AI cần duyệt"
+          }
+          primary
+          checkerboard={!isBanner && activeView === "cutout"}
+        />
+        {!isBanner && !hasCutout && (
+          <p className="review-cutout-hint">
+            Chưa có bản cắt nền — bấm <strong>Tách lại</strong> bên dưới hoặc đợi worker xử lý.
+          </p>
+        )}
+      </div>
       <aside className={`source-images ${isBanner ? "direct-banner" : ""}`}>
         <header className="source-images-header">
           <span>Đối chiếu nguồn</span>

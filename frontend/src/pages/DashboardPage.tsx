@@ -33,27 +33,13 @@ export function DashboardPage() {
     try {
       setOpeningId(campaign.id);
       setError("");
-      const [detail, students, bannerBatches, outfitBatches] = await Promise.all([
+      const [detail, students, outfitBatches] = await Promise.all([
         api.getCampaign(campaign.id),
         campaign.stats.students ? api.listAllStudents(campaign.id) : Promise.resolve([]),
-        campaign.stats.batches ? api.listBatches(campaign.id) : Promise.resolve([]),
         campaign.stats.batches ? api.listOutfitBatches(campaign.id) : Promise.resolve([]),
       ]);
-      // Đợt chỉ có lô ghép lễ phục thuộc luồng "Lễ phục". Mở nhầm vào workspace Banner
-      // sẽ khiến trang "Chia lô" và "Duyệt ảnh" trống trơn vì chúng chỉ đọc dữ liệu banner.
-      const isOutfit = outfitBatches.length > 0 && bannerBatches.length === 0;
-      const workspace = isOutfit ? "graduation" : "banner";
-      openCampaign(
-        detail,
-        students,
-        isOutfit ? outfitBatches : bannerBatches,
-        campaign.stats.approved,
-        workspace,
-      );
-      if (user?.role === "REVIEWER")
-        navigate(isOutfit ? "/review?kind=outfit" : "/review");
-      else if (isOutfit)
-        navigate(campaign.stats.reviewReady > 0 ? "/review?kind=outfit" : "/graduation-tryon");
+      openCampaign(detail, students, outfitBatches, campaign.stats.approved);
+      if (user?.role === "REVIEWER") navigate("/review");
       else navigate(destination.path);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Không mở được đợt tốt nghiệp này.");

@@ -1,4 +1,6 @@
 import { Module } from "@nestjs/common";
+import { BullModule } from "@nestjs/bullmq";
+import { CutoutModule } from "../cutout/cutout.module";
 import { AuditModule } from "../audit/audit.module";
 import { StudentsController } from "./students.controller";
 import { StudentsRepository } from "./students.repository";
@@ -7,7 +9,7 @@ import { ExternalStudentApiClient } from "./external-student-api.client";
 import { StudentPhotoImportService } from "./student-photo-import.service";
 
 @Module({
-  imports: [AuditModule],
+  imports: [AuditModule, CutoutModule, BullModule.registerQueue({ name: "cutout" })],
   controllers: [StudentsController],
   providers: [
     StudentsRepository,

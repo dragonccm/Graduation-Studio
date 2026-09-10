@@ -12,6 +12,7 @@ export type StudentRecord = {
   registrationStatus?: string | null;
   photoUrl?: string | null;
   photoEditPreference?: string | null;
+  graduationAiSelected?: boolean;
   recordSource?: string | null;
   consentConfirmed: boolean;
   // Tùy chọn: sinh viên thường chỉ nộp một ảnh, và ảnh từ API chỉ khớp được

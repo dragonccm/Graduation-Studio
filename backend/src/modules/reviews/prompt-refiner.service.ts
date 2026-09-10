@@ -115,7 +115,7 @@ const SYSTEM_PROMPT = `Bạn là biên tập viên prompt cho một mô hình t�
 
 Quy tắc:
 - Khi ghi chú sửa mâu thuẫn với prompt gốc, ƯU TIÊN ghi chú sửa; điều chỉnh hoặc bỏ câu cũ bị chỏi thay vì để cả hai.
-- Giữ nguyên mọi ràng buộc không bị ghi chú đụng tới: giữ 100% khuôn mặt/nhận dạng sinh viên, bố cục bán thân chuẩn, quy tắc tay và giải phẫu, mô tả trang phục, chỉ trả về một ảnh.
+- Giữ nguyên mọi ràng buộc không bị ghi chú đụng tới: giữ 100% khuôn mặt/nhận dạng sinh viên, bố cục bán thân chuẩn (đầu đến ngang hông), tư thế khoanh tay, quy tắc giải phẫu tay, mô tả trang phục, chỉ trả về một ảnh.
 - Không thêm yêu cầu mới ngoài hai nguồn trên. Không bịa chi tiết.
 - Viết bằng tiếng Việt, cùng văn phong chỉ dẫn như prompt gốc.
 - CHỈ trả về nội dung prompt cuối cùng, không lời dẫn, không giải thích, không dấu \`\`\`.`;

@@ -67,7 +67,7 @@ async function main() {
         STUDENT_API_TIMEOUT_MS: "30000",
       }),
     );
-    const students = await jwtClient.list();
+    const { items: students } = await jwtClient.list();
 
     check(
       authorizationHeader === "Bearer header.payload.signature",
@@ -151,7 +151,7 @@ async function main() {
         STUDENT_API_TIMEOUT_MS: "30000",
       }),
     );
-    const paged = await pagedClient.list();
+    const { items: paged } = await pagedClient.list();
     check(
       paged.length === totalRecords,
       `phải lấy đủ ${totalRecords} bản ghi qua nhiều trang, nhận ${paged.length}`,

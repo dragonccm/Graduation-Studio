@@ -2,10 +2,6 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { AppShell } from "../components/layout/AppShell";
 import { WorkflowProvider } from "../features/workflow/WorkflowProvider";
 import { CampaignSetupPage } from "../pages/CampaignSetupPage";
-import { StudentImportPage } from "../pages/StudentImportPage";
-import { OutfitsPage } from "../pages/OutfitsPage";
-import { PreflightPage } from "../pages/PreflightPage";
-import { BatchesPage } from "../pages/BatchesPage";
 import { ReviewPage } from "../pages/ReviewPage";
 import { ExportPage } from "../pages/ExportPage";
 import { DashboardPage } from "../pages/DashboardPage";
@@ -14,6 +10,9 @@ import { LoginPage } from "../pages/LoginPage";
 import { AccountsPage } from "../pages/AccountsPage";
 import { ProfilePage } from "../pages/ProfilePage";
 import { GraduationTryOnPage } from "../pages/GraduationTryOnPage";
+import { LedRepairPage } from "../pages/LedRepairPage";
+import { CutoutReviewPage } from "../pages/CutoutReviewPage";
+import { StudentLookupPage } from "../pages/StudentLookupPage";
 
 function AuthenticatedApp() {
   const { user, checking } = useAuth();
@@ -25,16 +24,20 @@ function AuthenticatedApp() {
         <AppShell>
           <Routes>
             <Route path="/" element={<DashboardPage />} />
+            <Route path="/student-lookup" element={<StudentLookupPage />} />
             <Route path="/campaign" element={<CampaignSetupPage />} />
-            <Route path="/students" element={<StudentImportPage />} />
-            <Route path="/outfits" element={<OutfitsPage />} />
             <Route path="/graduation-tryon" element={<GraduationTryOnPage />} />
-            <Route path="/preflight" element={<PreflightPage />} />
-            <Route path="/batches" element={<BatchesPage />} />
+            <Route path="/led-repair" element={<LedRepairPage />} />
             <Route path="/review" element={<ReviewPage />} />
+            <Route path="/cutout-review" element={<CutoutReviewPage />} />
             <Route path="/export" element={<ExportPage />} />
             {user.role === "ADMIN" && <Route path="/accounts" element={<AccountsPage />} />}
             <Route path="/profile" element={<ProfilePage />} />
+            {/* Luồng banner đã gỡ — điều hướng về composer lễ phục. */}
+            <Route path="/students" element={<Navigate to="/graduation-tryon" replace />} />
+            <Route path="/outfits" element={<Navigate to="/graduation-tryon" replace />} />
+            <Route path="/preflight" element={<Navigate to="/graduation-tryon" replace />} />
+            <Route path="/batches" element={<Navigate to="/graduation-tryon" replace />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </AppShell>

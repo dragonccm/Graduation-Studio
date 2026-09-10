@@ -10,6 +10,7 @@ import { ReviewsService } from "./reviews.service";
 @Module({
   imports: [
     BullModule.registerQueue({ name: "image-generation" }),
+    BullModule.registerQueue({ name: "cutout" }),
     // Duyệt đạt ảnh ghép sẽ nhờ BatchesService tạo banner cho riêng người đó.
     BatchesModule,
   ],

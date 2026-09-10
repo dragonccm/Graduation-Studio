@@ -25,7 +25,6 @@ import {
   ROLE_SLOT,
   SLOT_REFERENCE_ROLE,
   USABLE_SOURCE_ROLES,
-  isBannerOnlyStudent,
   pickSourceRole,
   type OutfitSlot,
   type OutfitState,
@@ -101,20 +100,16 @@ export class OutfitsService {
       )
         throw error;
     }
-    const { seeds, skippedBannerOnly } =
+    const { seeds, skippedExisting } =
       await this.collectGraduationSeeds(campaignId);
-    // Y khoa luôn thuộc luồng banner nên có mặt trong đợt cũng không sinh job.
-    const bannerNote = skippedBannerOnly
-      ? ` Bỏ qua ${skippedBannerOnly.toLocaleString("vi-VN")} sinh viên Y khoa (thuộc luồng banner).`
-      : "";
     if (!seeds.length)
       return {
         imported,
         newJobs: 0,
         queuedJobs: 0,
-        skippedBannerOnly,
+        skippedBannerOnly: 0,
         batches: [] as Array<{ name: string; added: number; created: boolean }>,
-        message: `Không có sinh viên mới cần tạo ảnh.${bannerNote}`,
+        message: "Không có sinh viên mới cần tạo ảnh.",
       };
 
     const maxSize = Math.min(
@@ -155,15 +150,15 @@ export class OutfitsService {
       "outfits.sync_new_graduation",
       "campaign",
       campaignId,
-      { imported, newJobs: jobIds.length, batches, skippedBannerOnly },
+      { imported, newJobs: jobIds.length, batches },
     );
     return {
       imported,
       newJobs: jobIds.length,
       queuedJobs: jobIds.length,
-      skippedBannerOnly,
+      skippedBannerOnly: 0,
       batches,
-      message: `Đã chèn ${jobIds.length} sinh viên mới vào ${batches.map((b) => b.name).join(", ")}.${bannerNote}`,
+      message: `Đã chèn ${jobIds.length} sinh viên mới vào ${batches.map((b) => b.name).join(", ")}.`,
     };
   }
 
@@ -479,14 +474,7 @@ export class OutfitsService {
     const existing = await this.outfits.findExistingOutfitSlots(campaignId);
     const seeds: OutfitJobSeed[] = [];
     let skippedExisting = 0;
-    let skippedBannerOnly = 0;
     for (const student of students) {
-      // Y khoa thuộc luồng banner. Chặn ngay từ khâu dựng job để họ không bao
-      // giờ lọt vào lô ghép lễ phục, kể cả khi bấm "Nạp thêm từ API".
-      if (isBannerOnlyStudent(student)) {
-        skippedBannerOnly += 1;
-        continue;
-      }
       if (existing.has(`${student.id}:${JobSlot.OUTFIT_GRADUATION}`)) {
         skippedExisting += 1;
         continue;
@@ -507,7 +495,7 @@ export class OutfitsService {
         prompt: graduationPrompt?.trim() || STANDALONE_GRADUATION_TRY_ON_PROMPT,
       });
     }
-    return { seeds, skippedExisting, skippedBannerOnly };
+    return { seeds, skippedExisting, skippedBannerOnly: 0 };
   }
 
   /** Standalone ceremonial workflow: one source portrait + one gown template. */

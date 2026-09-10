@@ -42,7 +42,12 @@ export class OutfitsRepository {
    */
   findStudentsWithSources(campaignId: string) {
     return this.prisma.student.findMany({
-      where: { campaignId, consentConfirmedAt: { not: null } },
+      where: {
+        campaignId,
+        consentConfirmedAt: { not: null },
+        photoEditPreference: "allow_edit",
+        graduationAiSelected: true,
+      },
       orderBy: [{ className: "asc" }, { studentCode: "asc" }],
       select: {
         id: true,

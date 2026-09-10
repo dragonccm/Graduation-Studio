@@ -80,6 +80,20 @@ export class StudentsRepository {
     });
   }
 
+  /** Lưu phạm vi AI theo campaign trên server; thay thế hoàn toàn lựa chọn cũ. */
+  async replaceGraduationAiScope(campaignId: string, studentCodes: string[]) {
+    await this.prisma.$transaction([
+      this.prisma.student.updateMany({
+        where: { campaignId },
+        data: { graduationAiSelected: false },
+      }),
+      this.prisma.student.updateMany({
+        where: { campaignId, studentCode: { in: studentCodes } },
+        data: { graduationAiSelected: true },
+      }),
+    ]);
+  }
+
   async storeSourceSnapshots(
     campaignId: string,
     students: ExternalStudentRecord[],

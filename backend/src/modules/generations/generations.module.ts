@@ -15,11 +15,14 @@ import { ProviderFactory } from "./providers/provider.factory";
 import { AntigravityProvider } from "./providers/antigravity.provider";
 import { FallbackProvider } from "./providers/fallback.provider";
 import { GenerationRecoveryService } from "./generation-recovery.service";
+import { CutoutModule } from "../cutout/cutout.module";
 
 @Module({
   imports: [
     PrismaModule,
     BullModule.registerQueue({ name: "image-generation" }),
+    BullModule.registerQueue({ name: "cutout" }),
+    CutoutModule,
   ],
   controllers: [GenerationsController],
   providers: [
@@ -37,5 +40,6 @@ import { GenerationRecoveryService } from "./generation-recovery.service";
     BannerCanvasService,
     DispatchThrottleService,
   ],
+  exports: [ImageFxClient],
 })
 export class GenerationsModule {}

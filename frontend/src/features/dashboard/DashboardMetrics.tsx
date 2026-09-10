@@ -20,7 +20,7 @@ export function DashboardMetrics({ campaigns }: { campaigns: CampaignSummary[] }
     <div className="dashboard-metrics" aria-label="Số liệu tổng quan">
       {metrics.map(({ label, value, icon: Icon }) => (
         <article key={label} className="dashboard-metric">
-          <span className="metric-icon"><Icon size={19} /></span>
+          <div className="metric-icon" aria-hidden="true"><Icon size={19} /></div>
           <div>
             <strong>{value.toLocaleString("vi-VN")}</strong>
             <span>{label}</span>

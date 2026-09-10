@@ -9,13 +9,13 @@ export type CampaignDestination = {
 
 export function getCampaignDestination(campaign: CampaignSummary): CampaignDestination {
   const { stats } = campaign;
-  if (stats.students === 0) return { path: "/students", label: "Chờ nhập sinh viên", tone: "neutral" };
-  if (stats.batches === 0) return { path: "/outfits", label: "Chờ chuẩn bị ảnh", tone: "neutral" };
-  if (stats.processing > 0) return { path: "/batches", label: "Đang tạo ảnh", tone: "working" };
+  if (stats.students === 0) return { path: "/graduation-tryon", label: "Chờ nhập sinh viên", tone: "neutral" };
+  if (stats.batches === 0) return { path: "/graduation-tryon", label: "Chờ tạo ảnh lễ phục", tone: "neutral" };
+  if (stats.processing > 0) return { path: "/graduation-tryon", label: "Đang tạo ảnh", tone: "working" };
   if (stats.reviewReady > 0) return { path: "/review", label: `${stats.reviewReady.toLocaleString("vi-VN")} ảnh chờ duyệt`, tone: "attention" };
-  if (stats.failed > 0) return { path: "/batches", label: `${stats.failed.toLocaleString("vi-VN")} ảnh bị lỗi`, tone: "attention" };
+  if (stats.failed > 0) return { path: "/graduation-tryon", label: `${stats.failed.toLocaleString("vi-VN")} ảnh bị lỗi`, tone: "attention" };
   if (stats.jobs > 0 && stats.approved === stats.jobs) return { path: "/export", label: "Sẵn sàng tải ảnh", tone: "success" };
-  return { path: "/batches", label: "Sẵn sàng chạy các lô", tone: "neutral" };
+  return { path: "/graduation-tryon", label: "Tiếp tục composer", tone: "neutral" };
 }
 
 export function CampaignList({

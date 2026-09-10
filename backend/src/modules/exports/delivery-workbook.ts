@@ -91,12 +91,16 @@ export async function createDeliveryWorkbook(
   const instructionRows = [
     ["HƯỚNG DẪN BÀN GIAO"],
     ["Tệp", "Nội dung"],
+    ["handoff.manifest.json", "Metadata bàn giao Studio → PPT-tool (schema, counts, cutout model)."],
     ["anh-cu/", "Ảnh gốc người học đã nộp, chia theo lớp và mã sinh viên."],
-    ["anh-moi/", "Mọi ảnh banner đã tạo được tại thời điểm xuất, kể cả ảnh đang chờ duyệt."],
+    ["anh-moi/", "Ảnh bàn giao chính: PNG cắt nền (nếu có) hoặc ảnh AI; dùng cho PPT case 1."],
+    ["anh-goc-ai/", "Ảnh AI có nền — chỉ có khi đã tách nền; tham khảo, không đưa thẳng vào PPT."],
     ["trang-thai/checkpoint.json", "Snapshot kỹ thuật gồm trạng thái, checkpoint và lỗi để đối chiếu khi khôi phục."],
+    ["PPT-tool", "Giải nén vào core/studio-handoff/ hoặc bật PPT_HANDOFF_DIR để Studio tự sync."],
+    ["Consent Có", "PPT-tool: rembg (bỏ qua nếu PNG đã có alpha) + khung vàng."],
+    ["Consent Không", "PPT-tool: ưu tiên ảnh gốc (anh-cu), vẫn khung vàng chung."],
+    ["Không ảnh", "PPT-tool: chỉ hiện tên + ngành, không ô ảnh."],
     ["Dữ liệu đầy đủ", "Mỗi sinh viên luôn có một dòng, kể cả chưa tạo ảnh hoặc đang lỗi."],
-    ["RESUME_PROVIDER_TASK", "Hệ thống đã lưu mã task; khi API trở lại sẽ poll tiếp task cũ, không tạo lại."],
-    ["RETRY_CREATE_TASK", "Chưa có mã task hợp lệ; khi khôi phục hệ thống sẽ tạo task mới cho riêng job này."],
     ["Lưu ý", "URL ảnh mới có thể có thời hạn. Ưu tiên dùng ảnh trong ZIP và đường dẫn lưu trữ."],
   ];
 

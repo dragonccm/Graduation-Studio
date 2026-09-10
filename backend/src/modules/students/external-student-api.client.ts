@@ -5,12 +5,27 @@ import {
   ServiceUnavailableException,
 } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import type { ExternalStudentRecord } from "./external-student-api.types";
+import type {
+  ExternalStudentRecord,
+  RegistrationPeriod,
+} from "./external-student-api.types";
 
 type ExternalApiResponse = {
   success?: unknown;
   data?: unknown;
   total?: unknown;
+  periodCounts?: Record<string, number>;
+};
+
+const KNOWN_PERIODS: Record<string, { name: string; dateRange: string }> = {
+  "203778a5-0c80-454f-8991-70d2a2dfc10c": {
+    name: "Đợt 2 (31/07/2026 - 16/08/2026)",
+    dateRange: "31/07/2026 - 16/08/2026",
+  },
+  "4f1c671e-e7ac-44fb-bc60-b106335e6a9d": {
+    name: "Đợt 1 (12/07/2026 - 21/07/2026)",
+    dateRange: "12/07/2026 - 21/07/2026",
+  },
 };
 
 /**
@@ -23,7 +38,15 @@ const MAX_PAGES = 50;
 
 @Injectable()
 export class ExternalStudentApiClient {
-  private cache?: { expiresAt: number; items: ExternalStudentRecord[] };
+  private cache = new Map<
+    string,
+    {
+      expiresAt: number;
+      items: ExternalStudentRecord[];
+      periods: RegistrationPeriod[];
+    }
+  >();
+  private knownPeriods: RegistrationPeriod[] = [];
 
   constructor(@Inject(ConfigService) private readonly config: ConfigService) {}
 
@@ -33,13 +56,20 @@ export class ExternalStudentApiClient {
    * để bảo mật, nên cache 5 phút mặc định của danh sách là quá lâu để tin cậy
    * cho việc tải file. Chỉ dùng cache (mặc định) cho các màn hình xem trước.
    */
-  async list(options?: { bypassCache?: boolean }): Promise<ExternalStudentRecord[]> {
-    if (
-      !options?.bypassCache &&
-      this.cache &&
-      this.cache.expiresAt > Date.now()
-    )
-      return this.cache.items;
+  async list(options?: {
+    bypassCache?: boolean;
+    periodId?: string;
+  }): Promise<{ items: ExternalStudentRecord[]; periods: RegistrationPeriod[] }> {
+    const periodId = options?.periodId?.trim() || "";
+    const cacheKey = periodId ? `period:${periodId}` : "all";
+    const cached = this.cache.get(cacheKey);
+
+    if (!options?.bypassCache && cached && cached.expiresAt > Date.now()) {
+      return {
+        items: cached.items,
+        periods: cached.periods.length ? cached.periods : this.knownPeriods,
+      };
+    }
 
     const endpoint = this.config.get<string>("STUDENT_API_ENDPOINT_URL")?.trim();
     const configuredKey = this.config
@@ -56,17 +86,19 @@ export class ExternalStudentApiClient {
       this.config.get<string>("STUDENT_API_TIMEOUT_MS", "30000"),
     );
 
-    // API phân trang (thêm sau lần khảo sát đầu, 16/07/2026): gọi lặp cho tới
-    // khi đủ `total` mà server báo, để không bao giờ âm thầm chỉ lấy được một
-    // phần danh sách — trước đây một lần gọi trả toàn bộ, giờ mặc định chỉ 15
-    // bản ghi/trang nếu không truyền page_size.
     const items: ExternalStudentRecord[] = [];
     let page = 0;
     let expectedTotal: number | null = null;
+    let capturedPeriods: RegistrationPeriod[] = [];
+
     while (page < MAX_PAGES) {
       const url = new URL(endpoint);
       url.searchParams.set("page", String(page));
       url.searchParams.set("page_size", String(PAGE_SIZE));
+      if (periodId) {
+        url.searchParams.set("period_id", periodId);
+      }
+
       let response: Response;
       try {
         response = await fetch(url, {
@@ -97,6 +129,23 @@ export class ExternalStudentApiClient {
         );
       }
 
+      if (payload.periodCounts && typeof payload.periodCounts === "object") {
+        capturedPeriods = Object.entries(payload.periodCounts).map(
+          ([id, count]) => {
+            const meta = KNOWN_PERIODS[id];
+            return {
+              id,
+              name: meta?.name ?? `Đợt (${id.slice(0, 8)})`,
+              dateRange: meta?.dateRange ?? "",
+              count: typeof count === "number" ? count : 0,
+            };
+          },
+        );
+        if (capturedPeriods.length) {
+          this.knownPeriods = capturedPeriods;
+        }
+      }
+
       items.push(
         ...payload.data.map((item, index) =>
           this.mapRecord(item, page * PAGE_SIZE + index),
@@ -105,8 +154,7 @@ export class ExternalStudentApiClient {
       expectedTotal =
         typeof payload.total === "number" ? payload.total : null;
       const gotFullPage = payload.data.length === PAGE_SIZE;
-      // Dừng khi: trang rỗng, đã đủ total đã biết, hoặc trang không đầy (hết
-      // dữ liệu, hoặc API không phân trang và trả hết trong một lần).
+
       if (
         payload.data.length === 0 ||
         (expectedTotal !== null && items.length >= expectedTotal) ||
@@ -116,11 +164,26 @@ export class ExternalStudentApiClient {
       page += 1;
     }
 
+    const periods = capturedPeriods.length
+      ? capturedPeriods
+      : this.knownPeriods.length
+        ? this.knownPeriods
+        : Object.entries(KNOWN_PERIODS).map(([id, meta]) => ({
+            id,
+            name: meta.name,
+            dateRange: meta.dateRange,
+            count: 0,
+          }));
+
     const cacheTtlMs = Number(
       this.config.get<string>("STUDENT_API_CACHE_TTL_MS", "300000"),
     );
-    this.cache = { expiresAt: Date.now() + cacheTtlMs, items };
-    return items;
+    this.cache.set(cacheKey, {
+      expiresAt: Date.now() + cacheTtlMs,
+      items,
+      periods,
+    });
+    return { items, periods };
   }
 
   /**

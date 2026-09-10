@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import {
+  Calendar,
   ChevronLeft,
   ChevronRight,
   Database,
@@ -12,10 +13,12 @@ import {
   type ExternalStudentApiRecord,
   type ExternalStudentSummary,
   type MajorGroup,
+  type RegistrationPeriod,
 } from "../../services/apiClient";
 
 type DataPage = {
   summary: ExternalStudentSummary;
+  periods?: RegistrationPeriod[];
   majors: MajorGroup[];
   total: number;
   page: number;
@@ -29,89 +32,125 @@ function text(value: string | number | null | undefined) {
 
 function formatDate(value: string) {
   if (!value) return "—";
-  const date = new Date(value);
-  return Number.isNaN(date.getTime())
-    ? value
-    : new Intl.DateTimeFormat("vi-VN", {
-        dateStyle: "short",
-        timeStyle: "short",
-      }).format(date);
+  try {
+    return new Intl.DateTimeFormat("vi-VN", {
+      dateStyle: "short",
+      timeStyle: "short",
+    }).format(new Date(value));
+  } catch {
+    return value;
+  }
 }
 
 function cropValue(value: unknown) {
-  if (value === null || value === undefined) return "—";
-  return typeof value === "string" ? value : JSON.stringify(value);
+  if (!value) return "—";
+  try {
+    return typeof value === "string" ? value : JSON.stringify(value);
+  } catch {
+    return "—";
+  }
 }
 
-function csvCell(value: string | number | boolean | null | undefined) {
-  const text = value === null || value === undefined ? "" : String(value);
-  return `"${text.replace(/"/g, '""')}"`;
+function StudentPhotoThumbnail({ photoUrl, fullName }: { photoUrl?: string | null; fullName: string }) {
+  if (!photoUrl) return <span className="photo-placeholder">—</span>;
+  return (
+    <img
+      src={photoUrl}
+      alt={fullName}
+      className="student-table-photo"
+      loading="lazy"
+      style={{ width: "32px", height: "40px", objectFit: "cover", borderRadius: "4px" }}
+      onError={(e) => {
+        (e.currentTarget as HTMLElement).style.display = "none";
+      }}
+    />
+  );
 }
 
 function downloadCsv(items: ExternalStudentApiRecord[]) {
-  const header = [
-    "Mã sinh viên",
-    "Họ và tên",
-    "Lớp",
-    "Ngành",
-    "Khóa",
-    "Email trường",
-    "Điện thoại",
-    "Số vé",
-    "Ảnh nguồn (URL)",
-    "Tùy chọn chỉnh sửa ảnh",
-    "Trạng thái đăng ký",
-    "Cập nhật lúc",
+  const rows = [
+    [
+      "Mã SV",
+      "Số vé",
+      "Họ và tên",
+      "Email",
+      "Email cá nhân",
+      "Số điện thoại",
+      "Lớp",
+      "Khóa",
+      "Ngành",
+      "Năm lễ",
+      "Tham dự",
+      "Trạng thái",
+      "Quyền sửa ảnh",
+      "Trạng thái EMS",
+      "Số QĐ",
+      "Giới tính",
+      "Link ảnh nguồn",
+      "Nguồn",
+    ],
+    ...items.map((student) => [
+      student.studentCode,
+      student.ticketNumber,
+      student.fullName,
+      student.email,
+      student.personalEmail,
+      student.phone,
+      student.className,
+      student.cohortYear ?? "",
+      student.major,
+      student.ceremonyYear ?? "",
+      student.attending ? "Có" : "Không",
+      student.registrationStatus,
+      student.photoEditPreference === "allow_edit" ? "Cho phép" : "Giữ nguyên",
+      student.emsStatusLabel || student.emsStatusCode || "",
+      student.emsDecisionNumber || "",
+      (student as any).emsGenderLabel || (student as any).emsGender || "",
+      student.photoUrl,
+      student.recordSource,
+    ]),
   ];
-  const rows = items.map((student) => [
-    student.studentCode,
-    student.fullName,
-    student.className,
-    student.major,
-    student.cohortYear,
-    student.email,
-    student.phone,
-    student.ticketNumber,
-    student.photoUrl,
-    student.photoEditPreference,
-    student.registrationStatus,
-    student.updatedAt,
-  ]);
-  const csv = [header, ...rows]
-    .map((row) => row.map(csvCell).join(","))
+  const csv = rows
+    .map((row) =>
+      row
+        .map((col) => `"${String(col ?? "").replaceAll('"', '""')}"`)
+        .join(","),
+    )
     .join("\r\n");
-  const url = URL.createObjectURL(
-    new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" }),
-  );
+  const blob = new Blob(["\uFEFF", csv], { type: "text/csv;charset=utf-8" });
   const link = document.createElement("a");
-  link.href = url;
-  link.download = `sinh-vien-can-xu-ly-${new Date().toISOString().slice(0, 10)}.csv`;
+  link.href = URL.createObjectURL(blob);
+  link.download = `danh-sach-sinh-vien-nguon-${Date.now()}.csv`;
   link.click();
-  URL.revokeObjectURL(url);
 }
 
-function StudentPhotoThumbnail({
-  photoUrl,
+function StudentThumbnail({
+  url,
   fullName,
 }: {
-  photoUrl: string;
+  url: string;
   fullName: string;
 }) {
   const [failed, setFailed] = useState(false);
-  if (!photoUrl || failed) {
-    return <span className="student-photo-empty">Chưa có ảnh</span>;
+  if (!url || failed) {
+    return (
+      <div className="external-student-thumb-placeholder">
+        <span>{fullName.slice(0, 1).toUpperCase() || "?"}</span>
+      </div>
+    );
   }
   return (
     <a
-      className="student-photo-thumbnail"
-      href={photoUrl}
+      href={url}
       target="_blank"
       rel="noreferrer"
-      title="Mở ảnh nguồn"
+      className="external-student-thumb-link"
+      title="Mở ảnh gốc trong tab mới"
     >
       <img
-        src={photoUrl}
-        alt={`Ảnh đăng ký của ${fullName}`}
+        src={url}
+        alt={fullName}
+        className="external-student-thumb"
         loading="lazy"
         decoding="async"
         onError={() => setFailed(true)}
@@ -127,10 +166,15 @@ export function ExternalStudentDataPanel({
 }: {
   campaignId?: string;
   selectedMajorKeys?: string[];
-  onLoaded?: (data: { summary: ExternalStudentSummary; majors: MajorGroup[] }) => void;
+  onLoaded?: (data: {
+    summary: ExternalStudentSummary;
+    majors: MajorGroup[];
+    periods?: RegistrationPeriod[];
+  }) => void;
 }) {
   const [data, setData] = useState<DataPage | null>(null);
   const [search, setSearch] = useState("");
+  const [selectedPeriodId, setSelectedPeriodId] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [packaging, setPackaging] = useState(false);
@@ -138,7 +182,11 @@ export function ExternalStudentDataPanel({
   const [error, setError] = useState("");
   const [selected, setSelected] = useState<ExternalStudentApiRecord | null>(null);
 
-  const load = async (page: number, nextSearch = search) => {
+  const load = async (
+    page: number,
+    nextSearch = search,
+    nextPeriodId = selectedPeriodId,
+  ) => {
     if (!campaignId) {
       setError("Hãy lưu đợt tốt nghiệp trước khi xem dữ liệu API.");
       return;
@@ -148,12 +196,17 @@ export function ExternalStudentDataPanel({
       setError("");
       setSelected(null);
       const next = await api.listExternalStudents(campaignId, {
-          page,
-          pageSize: 50,
-          search: nextSearch,
-        });
+        page,
+        pageSize: 50,
+        search: nextSearch,
+        periodId: nextPeriodId,
+      });
       setData(next);
-      onLoaded?.({ summary: next.summary, majors: next.majors });
+      onLoaded?.({
+        summary: next.summary,
+        majors: next.majors,
+        periods: next.periods,
+      });
     } catch (reason) {
       setError(
         reason instanceof Error
@@ -177,6 +230,7 @@ export function ExternalStudentDataPanel({
       const result = await api.listExternalStudentsForExport(
         campaignId,
         selectedMajorKeys,
+        selectedPeriodId,
       );
       downloadCsv(result.items);
     } catch (reason) {
@@ -197,6 +251,7 @@ export function ExternalStudentDataPanel({
       const result = await api.createExternalSourcePackage(
         campaignId,
         selectedMajorKeys,
+        selectedPeriodId,
       );
       const link = document.createElement("a");
       link.href = result.url;
@@ -217,7 +272,10 @@ export function ExternalStudentDataPanel({
     try {
       setPackagingAll(true);
       setError("");
-      const result = await api.createFullExternalSourcePackage(campaignId);
+      const result = await api.createFullExternalSourcePackage(
+        campaignId,
+        selectedPeriodId,
+      );
       const link = document.createElement("a");
       link.href = result.url;
       link.download = result.fileName;
@@ -235,7 +293,7 @@ export function ExternalStudentDataPanel({
   const totalPages = data ? Math.max(1, Math.ceil(data.total / data.pageSize)) : 1;
 
   useEffect(() => {
-    void load(1, "");
+    void load(1, "", "");
     // Lần tải đầu dùng trang 1, các lần sau do người vận hành tìm/chuyển trang.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [campaignId]);
@@ -304,6 +362,45 @@ export function ExternalStudentDataPanel({
             <span><strong>{data.summary.canEditPhoto.toLocaleString("vi-VN")}</strong>Cho phép chỉnh sửa</span>
             <span><strong>{data.summary.eligible.toLocaleString("vi-VN")}</strong>Đủ điều kiện tạo ảnh</span>
           </div>
+
+          {data.periods && data.periods.length > 0 && (
+            <div className="external-student-periods">
+              <div className="period-filter-header">
+                <Calendar size={16} />
+                <strong>Đợt đăng ký:</strong>
+              </div>
+              <div className="period-pills">
+                <button
+                  type="button"
+                  className={`period-pill ${selectedPeriodId === "" ? "is-active" : ""}`}
+                  onClick={() => {
+                    setSelectedPeriodId("");
+                    void load(1, search, "");
+                  }}
+                >
+                  Tất cả các đợt
+                </button>
+                {data.periods.map((p) => (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`period-pill ${selectedPeriodId === p.id ? "is-active" : ""}`}
+                    onClick={() => {
+                      setSelectedPeriodId(p.id);
+                      void load(1, search, p.id);
+                    }}
+                  >
+                    <span>{p.name}</span>
+                    {p.count > 0 && (
+                      <span className="period-pill-count">
+                        {p.count.toLocaleString("vi-VN")}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
 
           <form className="external-student-search" onSubmit={submitSearch}>
             <Search size={18} />

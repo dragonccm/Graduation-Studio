@@ -5,11 +5,12 @@ import {
   CampaignStatus,
   GenerationStatus,
   JobSlot,
+  OutputKind,
 } from "@prisma/client";
-import { Processor, WorkerHost } from "@nestjs/bullmq";
+import { InjectQueue, Processor, WorkerHost } from "@nestjs/bullmq";
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
-import type { Job } from "bullmq";
+import type { Job, Queue } from "bullmq";
 import { PrismaService } from "../../common/prisma.service";
 import { normalizeReferenceImage } from "../../common/images/reference-image-normalizer";
 import { StorageService } from "../../common/storage/storage.service";
@@ -27,6 +28,7 @@ import {
 import { BannerCanvasService } from "./banner-canvas.service";
 import { DispatchThrottleService } from "./dispatch-throttle.service";
 import { ProviderFactory } from "./providers/provider.factory";
+import { CutoutService } from "../cutout/cutout.service";
 
 type GenerationJobData = { generationId: string; batchId: string };
 
@@ -56,6 +58,8 @@ export class GenerationsProcessor extends WorkerHost {
     @Inject(DispatchThrottleService)
     private readonly throttle: DispatchThrottleService,
     @Inject(AuditService) private readonly audit: AuditService,
+    @Inject(CutoutService) private readonly cutout: CutoutService,
+    @InjectQueue("cutout") private readonly cutoutQueue: Queue,
   ) {
     super();
   }
@@ -72,7 +76,6 @@ export class GenerationsProcessor extends WorkerHost {
           GenerationStatus.REVIEW_REQUIRED,
           GenerationStatus.SUSPICIOUS,
           GenerationStatus.APPROVED,
-          GenerationStatus.REJECTED,
         ]).has(generation.status)
       ) {
         await this.updateBatchProgress(generation.batchId);
@@ -209,6 +212,7 @@ export class GenerationsProcessor extends WorkerHost {
         this.prisma.generationOutput.create({
           data: {
             jobId: generation.id,
+            kind: OutputKind.GENERATED,
             mimeType,
             width: canvas.width,
             height: canvas.height,
@@ -218,15 +222,24 @@ export class GenerationsProcessor extends WorkerHost {
         this.prisma.generationJob.update({
           where: { id: generation.id },
           data: {
-            status: layout?.needsDetailedReview
-              ? GenerationStatus.SUSPICIOUS
-              : GenerationStatus.REVIEW_REQUIRED,
+            status: this.nextStatusAfterGeneration(
+              isOutfit,
+              generation.student.photoEditPreference,
+              layout?.needsDetailedReview,
+            ),
             outputPath: stored.path,
             autoCheckResult: layout ? { ...check, layout } : check,
             error: null,
           },
         }),
       ]);
+      if (
+        isOutfit &&
+        this.cutout.enabled() &&
+        this.cutout.needsCutout(generation.student.photoEditPreference)
+      ) {
+        await this.enqueueCutout(generation.id, generation.batchId);
+      }
       await this.audit.write(
         "worker",
         "generation.ready_for_review",
@@ -516,6 +529,7 @@ OUTPUT: one photorealistic PNG with IMAGE 1's exact dimensions and composition. 
               GenerationStatus.SUSPICIOUS,
               GenerationStatus.APPROVED,
               GenerationStatus.REJECTED,
+              GenerationStatus.CUTOUT_PROCESSING,
             ],
           },
         },
@@ -540,5 +554,45 @@ OUTPUT: one photorealistic PNG with IMAGE 1's exact dimensions and composition. 
             : BatchStatus.PROCESSING,
       },
     });
+  }
+
+  private nextStatusAfterGeneration(
+    isOutfit: boolean,
+    photoEditPreference: string | null | undefined,
+    needsDetailedReview?: boolean,
+  ) {
+    if (
+      isOutfit &&
+      this.cutout.enabled() &&
+      this.cutout.needsCutout(photoEditPreference)
+    ) {
+      return GenerationStatus.CUTOUT_PROCESSING;
+    }
+    if (needsDetailedReview) return GenerationStatus.SUSPICIOUS;
+    return GenerationStatus.REVIEW_REQUIRED;
+  }
+
+  private async enqueueCutout(generationId: string, batchId: string) {
+    const jobId = `cutout-${generationId}`;
+    const existing = await this.cutoutQueue.getJob(jobId);
+    if (existing) {
+      const state = await existing.getState();
+      if (["active", "waiting", "delayed", "prioritized"].includes(state))
+        return;
+      if (state === "failed" || state === "completed") await existing.remove();
+    }
+    await this.cutoutQueue.add(
+      "cutout",
+      { generationId, batchId },
+      {
+        jobId,
+        priority: 1,
+        lifo: true,
+        attempts: 2,
+        backoff: { type: "exponential", delay: 5000 },
+        removeOnComplete: 100,
+        removeOnFail: 200,
+      },
+    );
   }
 }

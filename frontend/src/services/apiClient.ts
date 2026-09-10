@@ -22,6 +22,18 @@ export type ManagedUser = {
   active: boolean;
   createdAt: string;
 };
+export type LedRepairRun = {
+  id: string;
+  createdAt: string;
+  status: "extracting" | "processing" | "completed" | "failed";
+  sourceCount: number;
+  completed: number;
+  failed: number;
+  outputFolder: string;
+  outputPath: string;
+  error?: string;
+  samples: Array<{ name: string; originalUrl: string; repairedUrl: string }>;
+};
 
 export type ReviewAsset = { id: string; url: string; fileName?: string };
 export type JobSlot = "BANNER" | "OUTFIT_BLOUSE" | "OUTFIT_GRADUATION";
@@ -59,6 +71,7 @@ export type ReviewItem = {
   slot: JobSlot;
   student: { studentCode: string; fullName: string; className: string };
   output: ReviewAsset | null;
+  cutoutOutput?: ReviewAsset | null;
   sources: { blouse?: ReviewAsset; graduation?: ReviewAsset };
   references?: { diploma?: ReviewAsset; blouse?: ReviewAsset; graduation?: ReviewAsset };
   /** Ảnh đã được ghép áo lên. Chỉ có ở hàng duyệt ảnh ghép. */
@@ -140,9 +153,17 @@ export type CampaignSummary = {
   };
 };
 
+export type RegistrationPeriod = {
+  id: string;
+  name: string;
+  dateRange: string;
+  count: number;
+};
+
 export type ExternalStudentSummary = {
   total: number;
   attending: number;
+  canPreparePhoto: number;
   canEditPhoto: number;
   eligible: number;
   skipped: number;
@@ -205,6 +226,7 @@ type ApiStudent = {
   registrationStatus?: string | null;
   photoUrl?: string | null;
   photoEditPreference?: string | null;
+  graduationAiSelected?: boolean;
   recordSource?: string | null;
   blouseFileName: string | null;
   graduationFileName: string | null;
@@ -304,6 +326,9 @@ function mapReviewItem(item: ReviewItem): ReviewItem {
     output: item.output
       ? { ...item.output, url: absoluteFileUrl(item.output.url) }
       : null,
+    cutoutOutput: item.cutoutOutput
+      ? { ...item.cutoutOutput, url: absoluteFileUrl(item.cutoutOutput.url) }
+      : null,
     sourcePhoto: item.sourcePhoto
       ? { ...item.sourcePhoto, url: absoluteFileUrl(item.sourcePhoto.url) }
       : null,
@@ -357,6 +382,17 @@ export const api = {
 
   changePassword(currentPassword: string, newPassword: string) {
     return request<{ changed: true }>("/auth/password", json("PATCH", { currentPassword, newPassword }));
+  },
+  uploadLedRepairZip(file: File) {
+    const form = new FormData();
+    form.append("file", file);
+    return request<LedRepairRun>("/led-repair/zip", { method: "POST", body: form });
+  },
+  ledRepairRun(id: string) {
+    return request<LedRepairRun>(`/led-repair/runs/${id}`);
+  },
+  ledRepairRuns() {
+    return request<LedRepairRun[]>("/led-repair/runs");
   },
   listCampaigns() {
     return request<CampaignSummary[]>("/campaigns");
@@ -438,6 +474,7 @@ export const api = {
       search?: string;
       majors?: string[];
       eligibleOnly?: boolean;
+      periodId?: string;
     },
   ) {
     const params = new URLSearchParams({
@@ -447,8 +484,10 @@ export const api = {
     if (options.search?.trim()) params.set("search", options.search.trim());
     if (options.majors?.length) params.set("majors", options.majors.join(","));
     if (options.eligibleOnly) params.set("eligibleOnly", "true");
+    if (options.periodId?.trim()) params.set("periodId", options.periodId.trim());
     return request<{
       summary: ExternalStudentSummary;
+      periods?: RegistrationPeriod[];
       majors: MajorGroup[];
       total: number;
       page: number;
@@ -461,12 +500,14 @@ export const api = {
   async listExternalStudentsForExport(
     campaignId: string,
     majors: string[],
+    periodId?: string,
   ) {
     const first = await this.listExternalStudents(campaignId, {
       page: 1,
       pageSize: 100,
       majors,
       eligibleOnly: true,
+      periodId,
     });
     const items = [...first.items];
     const pages = Math.ceil(first.total / first.pageSize);
@@ -476,13 +517,18 @@ export const api = {
         pageSize: 100,
         majors,
         eligibleOnly: true,
+        periodId,
       });
       items.push(...next.items);
     }
     return { total: first.total, items };
   },
 
-  async createExternalSourcePackage(campaignId: string, majors: string[]) {
+  async createExternalSourcePackage(
+    campaignId: string,
+    majors: string[],
+    periodId?: string,
+  ) {
     const result = await request<{
       fileName: string;
       eligible: number;
@@ -492,7 +538,7 @@ export const api = {
       url: string;
     }>(
       `/campaigns/${campaignId}/students/external/source-package`,
-      json("POST", { majors }),
+      json("POST", { majors, periodId: periodId || undefined }),
     );
 
     // Storage local trả về `/files/...`; phải dùng máy chủ API (3001),
@@ -500,7 +546,11 @@ export const api = {
     return { ...result, url: absoluteFileUrl(result.url) };
   },
 
-  async createFullExternalSourcePackage(campaignId: string) {
+  async createFullExternalSourcePackage(
+    campaignId: string,
+    periodId?: string,
+  ) {
+    const query = periodId ? `?periodId=${encodeURIComponent(periodId)}` : "";
     const result = await request<{
       fileName: string;
       eligible: number;
@@ -509,7 +559,7 @@ export const api = {
       size: number;
       url: string;
     }>(
-      `/campaigns/${campaignId}/students/external/full-source-package`,
+      `/campaigns/${campaignId}/students/external/full-source-package${query}`,
       { method: "POST" },
     );
     return { ...result, url: absoluteFileUrl(result.url) };
@@ -530,16 +580,19 @@ export const api = {
   /** majors rỗng = mọi ngành; limit rỗng = tất cả người trong ngành đã chọn. */
   async importExternalStudents(
     campaignId: string,
-    options: { majors?: string[]; limit?: number } = {},
+    options: { majors?: string[]; limit?: number; periodId?: string } = {},
   ) {
-    const body: { majors?: string[]; limit?: number } = {};
+    const body: { majors?: string[]; limit?: number; periodId?: string } = {};
     if (options.majors?.length) body.majors = options.majors;
     if (options.limit && options.limit > 0) body.limit = options.limit;
+    if (options.periodId) body.periodId = options.periodId;
     const response = await request<{
       count: number;
       summary: ExternalStudentSummary;
+      periods?: RegistrationPeriod[];
       majors: MajorGroup[];
       selectedEligible: number;
+      aiStudentIds: string[];
       skippedByMajor: number;
       skippedByLimit: number;
       photos: {
@@ -555,6 +608,7 @@ export const api = {
     );
     return {
       count: response.count,
+      aiStudentIds: response.aiStudentIds,
       summary: response.summary,
       skippedByMajor: response.skippedByMajor,
       skippedByLimit: response.skippedByLimit,
@@ -744,11 +798,51 @@ export const api = {
       method: "POST",
     });
   },
+  cutoutStatus(campaignId: string) {
+    return request<{ total: number; completed: number; pending: number; queueFailed: number }>(
+      `/generations/cutout/status?campaignId=${encodeURIComponent(campaignId)}`,
+    );
+  },
+  sourceCutoutReview(campaignId: string, page = 1, pageSize = 24) {
+    return request<{
+      total: number;
+      page: number;
+      pageSize: number;
+      items: Array<{
+        id: string;
+        studentCode: string;
+        fullName: string;
+        photoEditPreference?: string;
+        originalUrl: string;
+        cutoutUrl: string | null;
+        sourceUrl: string;
+        isGenerationJob: boolean;
+        generationId: string | null;
+        assetId: string;
+        isOriginalChoice: boolean;
+      }>;
+    }>(
+      `/generations/cutout/review?campaignId=${encodeURIComponent(campaignId)}&page=${page}&pageSize=${pageSize}`,
+    ).then((result) => ({
+      ...result,
+      items: result.items.map((item) => ({
+        ...item,
+        originalUrl: absoluteFileUrl(item.originalUrl),
+        cutoutUrl: item.cutoutUrl ? absoluteFileUrl(item.cutoutUrl) : null,
+      })),
+    }));
+  },
+  queueStudentForOutfit(campaignId: string, studentCode: string) {
+    return request<{ ok: boolean; studentCode: string; message: string }>(
+      `/generations/cutout/queue-student`,
+      json("POST", { campaignId, studentCode }),
+    );
+  },
 
   async listReviews(
     campaignId: string,
     tier: "quick" | "detailed" | "approved",
-    kind: "banner" | "outfit" = "banner",
+    kind: "banner" | "outfit" = "outfit",
   ) {
     const query = new URLSearchParams({
       reviewer: "Ngọc Trâm",
@@ -793,6 +887,66 @@ export const api = {
     return request<{ id: string; status: string }>(`/reviews/${id}/reopen`, {
       method: "POST",
     });
+  },
+  retryCutout(generationId: string) {
+    return request<{ queued: boolean; status: string }>(
+      `/generations/${generationId}/cutout/retry`,
+      { method: "POST" },
+    );
+  },
+  evaluateCutout(generationId: string) {
+    return request<{
+      score: number;
+      verdict: "PASS" | "NEEDS_TUNING" | "FAIL";
+      issues: string[];
+      backgroundLeakage: boolean;
+      edgeHalo: boolean;
+      detailPreservation: { cap: boolean; tassel: boolean; hair: boolean; shoulders: boolean };
+      suggestedParams: { threshold: number; cleanArea: number; trimShadow: boolean; model: string };
+      summary: string;
+    }>(`/generations/${generationId}/cutout/evaluate`, { method: "POST" });
+  },
+  retryCutoutCustom(
+    generationId: string,
+    options?: { model?: string; threshold?: number; cleanArea?: number; trimShadow?: boolean; height?: number },
+  ) {
+    return request<{ queued: boolean; status: string }>(
+      `/generations/${generationId}/cutout/retry-custom`,
+      json("POST", options || {}),
+    );
+  },
+  saveCutoutDirectly(generationId: string, imageBase64: string) {
+    return request<{ success: boolean; cutoutUrl: string }>(
+      `/generations/${generationId}/cutout/save-direct`,
+      json("POST", { imageBase64 }),
+    );
+  },
+  evaluateSourceCutout(assetId: string) {
+    return request<{
+      score: number;
+      verdict: "PASS" | "NEEDS_TUNING" | "FAIL";
+      issues: string[];
+      backgroundLeakage: boolean;
+      edgeHalo: boolean;
+      detailPreservation: { cap: boolean; tassel: boolean; hair: boolean; shoulders: boolean };
+      suggestedParams: { threshold: number; cleanArea: number; trimShadow: boolean; model: string };
+      summary: string;
+    }>(`/generations/assets/${assetId}/cutout/evaluate`, { method: "POST" });
+  },
+  retrySourceCutout(
+    assetId: string,
+    options?: { model?: string; threshold?: number; cleanArea?: number; trimShadow?: boolean; height?: number },
+  ) {
+    return request<{ queued: boolean }>(
+      `/generations/assets/${assetId}/cutout/retry`,
+      json("POST", options || {}),
+    );
+  },
+  saveSourceCutoutDirectly(assetId: string, imageBase64: string) {
+    return request<{ success: boolean; cutoutUrl: string }>(
+      `/generations/assets/${assetId}/cutout/save-direct`,
+      json("POST", { imageBase64 }),
+    );
   },
   decideReview(
     id: string,

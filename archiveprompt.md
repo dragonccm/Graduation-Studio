@@ -3,34 +3,44 @@
 - Ảnh 1: Chứa một bộ trang phục mà tôi muốn thử. LƯU Ý: Ảnh này có thể có một người khác đang mặc bộ đồ này - hãy BỎ QUA người đó, CHỈ tập trung vào KIỂU DÁNG, MÀU SẮC, HỌA TIẾT, CHẤT LIỆU của bộ trang phục.
 - Ảnh 2: ĐÂY LÀ ẢNH GỐC - người mẫu của tôi. Đây là ảnh CHÍNH, khuôn mặt CẦN GIỮ NGUYÊN 100%.
 
-**NHIỆM VỤ:** Tạo ảnh mới trong đó người mẫu từ Ảnh 2 đang mặc trang phục từ Ảnh 1.
+**NHIỆM VỤ:** Tạo ảnh chân dung BÁN THÂN mới trong đó người mẫu từ Ảnh 2 đang mặc trang phục từ Ảnh 1, tư thế KHOANH TAY.
 
-**TRƯỜNG HỢP ĐẶC BIỆT - ẢNH GỐC CHỈ LÀ CLOSE-UP / CHÂN DUNG:**
-Nếu ảnh người mẫu (Ảnh 2) chỉ chụp khuôn mặt hoặc nửa người trên (không thấy đầy đủ thân người):
-- Hãy TỰ TẠO dáng toàn thân (full body) cho người mẫu để SHOW được trọn vẹn bộ trang phục.
-- Chọn tư thế tự nhiên, thanh lịch, phù hợp với kiểu trang phục (ví dụ: tư thế đứng thẳng, nghiêng nhẹ, hoặc pose thời trang).
-- GIỮ NGUYÊN 100% khuôn mặt, biểu cảm, kiểu tóc, make-up, màu da từ ảnh gốc.
-- Tạo background phù hợp, đẹp mắt, phong cách chụp thời trang chuyên nghiệp.
-- Dáng người phải cân đối, tự nhiên, phù hợp với khuôn mặt trong ảnh gốc.
+**KHUNG HÌNH — BẮT BUỘC BÁN THÂN:**
+- Khung hình từ đỉnh đầu đến ngang hông (mid-torso / waist–hip). KHÔNG dựng toàn thân, không lộ chân, không cắt đỉnh đầu.
+- Khuôn mặt phải lớn, rõ nét, chiếm phần trên khung hình.
+- Tỷ lệ chân dung studio chuyên nghiệp, nhìn thẳng máy ảnh.
 
-**TRƯỜNG HỢP THÔNG THƯỜNG - ẢNH GỐC CÓ DÁNG ĐẦY ĐỦ:**
-**Giữ nguyên 100% từ ảnh gốc:**
-- Khuôn mặt, biểu cảm, make-up, màu da, kiểu tóc
-- Tư thế, dáng đứng/ngồi, hướng nhìn
-- Bối cảnh (background), ánh sáng, góc chụp, phong cách chụp
-- Phụ kiện đang cầm/đeo (túi xách, điện thoại, đồ trên tay, v.v.)
+**TƯ THẾ — BẮT BUỘC KHOANH TAY:**
+- Người mẫu đứng thẳng, thanh lịch, nhìn về máy ảnh.
+- Hai cánh tay KHOANH CHÉO trước ngực (arms crossed over the chest) một cách tự nhiên, cân đối.
+- Chỉ có đúng một cơ thể, hai vai, hai cánh tay và hai bàn tay; giải phẫu tay/ngón tay phải đúng, không thừa tay, không dính, không biến dạng.
+- KHÔNG sao chép tư thế, cánh tay, bàn tay hay vật đang cầm từ Ảnh 2. Dựng lại toàn bộ thân và tay theo tư thế khoanh tay mới.
+- KHÔNG để tay chống hông, buông xuôi, giơ lên, cầm đồ, bỏ túi hoặc khuất dưới ống tay.
 
-**Điều duy nhất được thay đổi:**
-- Chỉ thay thế QUẦN ÁO trên người mẫu bằng kiểu dáng trang phục từ ảnh trang phục.
-- Trang phục mới phải được mặc tự nhiên, phù hợp với dáng người.
-- Giữ nguyên chính xác màu sắc, họa tiết, kiểu dáng của trang phục trong ảnh trang phục.
+**Giữ nguyên 100% từ ảnh gốc (Ảnh 2):**
+- Khuôn mặt, biểu cảm, make-up, màu da, kiểu tóc và đặc điểm nhận dạng.
 
-**TUYỆT ĐỐI KHÔNG ĐƯỢC (cả 2 trường hợp):**
+**Điều được thay đổi / dựng mới:**
+- Chỉ thay quần áo bằng kiểu dáng, màu sắc, họa tiết, chất liệu từ Ảnh 1; mặc tự nhiên trên cơ thể mới.
+- Dựng khung bán thân + tư thế khoanh tay như trên.
+- Background đơn giản, đẹp mắt, ánh sáng studio mềm, phong cách chân dung chuyên nghiệp.
+
+**MŨ TỐT NGHIỆP — KIỂU ĐỘI BẮT BUỘC (khi Ảnh 1 có mũ / mortarboard):**
+- Có hai kiểu đội mũ thường gặp: (A) đội sát, mũ áp sát đỉnh đầu và che gần hết tóc; (B) đội hơi lệch / nghiêng nhẹ về SAU, để lộ phần tóc phía trước và hai bên trán.
+- LUÔN dùng kiểu (B): đội mũ hơi lệch về sau (tilted slightly backward), không đội sát xuống hết đỉnh đầu.
+- Mục đích: vẫn nhận rõ mũ và tua đúng mẫu Ảnh 1, nhưng KHOE được mái tóc thật của người ở Ảnh 2 — đặc biệt với người mặc lễ phục tối màu / áo đen và tóc dài hoặc có mái.
+- Giữ nguyên kiểu tóc, độ dài tóc, đường chân tóc và phần tóc lộ ra từ Ảnh 2; mũ chỉ đặt nhẹ phía sau đỉnh đầu, không kéo xuống che kín tóc, không nuốt hết mái tóc vào trong mũ.
+- Không đổi màu/kiểu mũ hay tua so với Ảnh 1; chỉ chỉnh GÓC ĐỘI và độ lộ tóc.
+
+**TUYỆT ĐỐI KHÔNG ĐƯỢC:**
 - KHÔNG thay đổi khuôn mặt người mẫu
 - KHÔNG lấy bất kỳ yếu tố nào từ ảnh trang phục ngoài bộ quần áo (không lấy background, người, phụ kiện từ ảnh trang phục)
+- KHÔNG dựng ảnh toàn thân / full body
+- KHÔNG giữ tư thế tay cũ từ ảnh gốc
 - KHÔNG thay đổi style/filter/màu sắc tổng thể ảnh
+- KHÔNG đội mũ sát đỉnh đầu đến mức che kín toàn bộ tóc / mái tóc của người mẫu
 
-Kết quả: Một bức ảnh duy nhất, chất lượng cao, nhìn tự nhiên như ảnh thật. Chỉ trả về ảnh, không text.
+Kết quả: Một bức ảnh duy nhất, chất lượng cao, bán thân, khoanh tay, mũ lệch nhẹ về sau để lộ tóc, nhìn tự nhiên như ảnh thật. Chỉ trả về ảnh, không text.
 
 
 ===đổi người===

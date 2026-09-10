@@ -60,14 +60,21 @@ export class StudentsController {
     @Param("campaignId") campaignId: string,
     @Body() dto: ExportExternalSourceDto,
   ) {
-    return this.students.createExternalSourcePackage(campaignId, dto.majors);
+    return this.students.createExternalSourcePackage(
+      campaignId,
+      dto.majors,
+      dto.periodId,
+    );
   }
 
   /** ZIP đối soát: giữ mọi hồ sơ API, chỉ kèm file cho hồ sơ có ảnh. */
   @Post("external/full-source-package")
   @Roles(UserRole.ADMIN, UserRole.OPERATOR)
-  fullSourcePackage(@Param("campaignId") campaignId: string) {
-    return this.students.createFullExternalSourcePackage(campaignId);
+  fullSourcePackage(
+    @Param("campaignId") campaignId: string,
+    @Query("periodId") periodId?: string,
+  ) {
+    return this.students.createFullExternalSourcePackage(campaignId, periodId);
   }
 
   @Post("standardized-export")

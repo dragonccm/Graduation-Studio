@@ -2,10 +2,7 @@ import { Inject, Injectable, NotFoundException } from "@nestjs/common";
 import { CampaignsRepository } from "./campaigns.repository";
 import { CreateCampaignDto } from "./dto/create-campaign.dto";
 import { StorageService } from "../../common/storage/storage.service";
-import {
-  DEFAULT_BANNER_PROMPT,
-  DEFAULT_OUTFIT_PROMPTS,
-} from "../outfits/outfit.types";
+import { getArchiveDefaultPrompts } from "../outfits/outfit.types";
 
 @Injectable()
 export class CampaignsService {
@@ -21,11 +18,7 @@ export class CampaignsService {
   }
 
   defaultPrompts() {
-    return {
-      banner: DEFAULT_BANNER_PROMPT,
-      blouse: DEFAULT_OUTFIT_PROMPTS.OUTFIT_BLOUSE,
-      graduation: DEFAULT_OUTFIT_PROMPTS.OUTFIT_GRADUATION,
-    };
+    return getArchiveDefaultPrompts();
   }
 
   async update(id: string, dto: CreateCampaignDto) {

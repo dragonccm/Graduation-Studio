@@ -27,4 +27,10 @@ export class ListExternalStudentsDto {
   @IsOptional()
   @IsIn(["true", "false"])
   eligibleOnly?: string;
+
+  /** Lọc theo đợt đăng ký (period_id) */
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  periodId?: string;
 }

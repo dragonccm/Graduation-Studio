@@ -1,6 +1,8 @@
 import { AssetOrigin, AssetRole } from "@prisma/client";
 import { Inject, Injectable } from "@nestjs/common";
 import { ConfigService } from "@nestjs/config";
+import { InjectQueue } from "@nestjs/bullmq";
+import type { Queue } from "bullmq";
 import { PrismaService } from "../../common/prisma.service";
 import { StorageService } from "../../common/storage/storage.service";
 import { AuditService } from "../audit/audit.service";
@@ -36,6 +38,7 @@ export class StudentPhotoImportService {
     private readonly externalApi: ExternalStudentApiClient,
     @Inject(AuditService) private readonly audit: AuditService,
     @Inject(ConfigService) private readonly config: ConfigService,
+    @InjectQueue("cutout") private readonly cutoutQueue: Queue,
   ) {}
 
   /**
@@ -103,7 +106,7 @@ export class StudentPhotoImportService {
       `${campaignId}/sources/unclassified/${student.studentCode}.${extension}`,
       photo.buffer,
     );
-    await this.prisma.asset.create({
+    const asset = await this.prisma.asset.create({
       data: {
         campaignId,
         studentId: student.id,
@@ -117,6 +120,17 @@ export class StudentPhotoImportService {
         ...stored,
       },
     });
+    await this.cutoutQueue.add(
+      "source-cutout",
+      { assetId: asset.id },
+      {
+        jobId: `source-cutout-${asset.id}`,
+        attempts: 2,
+        backoff: { type: "exponential", delay: 5000 },
+        removeOnComplete: 1000,
+        removeOnFail: 1000,
+      },
+    );
     return true;
   }
 }

@@ -1,5 +1,4 @@
 import {
-  AssetRole,
   BatchKind,
   BatchStatus,
   GenerationStatus,
@@ -15,10 +14,7 @@ import { ConfigService } from "@nestjs/config";
 import type { Queue } from "bullmq";
 import { CampaignLockService } from "../../common/campaign-lock.service";
 import { AuditService } from "../audit/audit.service";
-import {
-  BANNER_TEMPLATE_ROLES,
-  buildDirectBannerPrompt,
-} from "../outfits/outfit.types";
+import { buildDirectBannerPrompt } from "../outfits/outfit.types";
 import { BatchesRepository } from "./batches.repository";
 import { StudentsService } from "../students/students.service";
 
@@ -52,7 +48,7 @@ export class BatchesService {
     );
   }
 
-  startAll(campaignId: string, kind: BatchKind = BatchKind.BANNER) {
+  startAll(campaignId: string, kind: BatchKind = BatchKind.OUTFIT) {
     return this.locks.run(
       campaignId,
       `batches.start-all:${kind}`,
@@ -61,65 +57,16 @@ export class BatchesService {
     );
   }
 
-  private async prepareLocked(campaignId: string) {
-    const campaign = await this.batches.findCampaign(campaignId);
-    if (!campaign)
-      throw new NotFoundException("Không tìm thấy đợt tốt nghiệp.");
-    const requiredTemplates = BANNER_TEMPLATE_ROLES;
-    const missingTemplates = requiredTemplates.filter(
-      (role) => !campaign.assets.some((asset) => asset.role === role),
+  private async prepareLocked(_campaignId: string) {
+    throw new BadRequestException(
+      "Luồng banner đã ngừng dùng. Hãy tạo ảnh qua Composer lễ phục.",
     );
-    if (missingTemplates.length)
-      throw new BadRequestException(
-        "Đợt tốt nghiệp phải có đủ banner mẫu, mẫu bằng tốt nghiệp và mẫu lễ phục trước khi tạo banner trực tiếp.",
-      );
-    // Không chặn khi đã có lô: findEligibleStudents chỉ trả người CHƯA có job
-    // banner, nên chia lô nhiều lần chỉ thêm người mới, không tạo trùng.
-    const students = await this.batches.findEligibleStudents(campaignId);
-    const consented = await this.batches.countConsented(campaignId);
-    if (!students.length)
-      throw new BadRequestException(
-        consented
-          ? `Chưa có sinh viên mới nào có ảnh gốc để tạo banner. ${consented.toLocaleString("vi-VN")} hồ sơ có thể đã có lô banner hoặc chưa tải được ảnh.`
-          : "Chưa có sinh viên nào được xác nhận đồng thuận.",
-      );
-    const maxSize = Math.min(
-      200,
-      Math.max(1, Number(this.config.get("BATCH_MAX_SIZE", "200"))),
-    );
-    const batchOffset = await this.batches.countExisting(campaignId);
-    const groups = Array.from(
-      { length: Math.ceil(students.length / maxSize) },
-      (_, index) => ({
-        name: `Lô ${batchOffset + index + 1}`,
-        studentIds: students
-          .slice(index * maxSize, (index + 1) * maxSize)
-          .map((item) => item.id),
-      }),
-    );
-    const created = await this.batches.create(
-      campaignId,
-      buildDirectBannerPrompt(campaign.prompt),
-      groups,
-    );
-    await this.audit.write(
-      "system",
-      "batches.prepare",
-      "campaign",
-      campaignId,
-      {
-        batches: created.length,
-        students: students.length,
-        skipped: consented - students.length,
-        maxSize,
-      },
-    );
-    return this.batches.list(campaignId);
   }
 
   /** Trạng thái đã chốt của một ảnh: đã có kết quả để người duyệt xem. */
   private static readonly SETTLED: GenerationStatus[] = [
     GenerationStatus.REVIEW_REQUIRED,
+    GenerationStatus.CUTOUT_PROCESSING,
     GenerationStatus.SUSPICIOUS,
     GenerationStatus.APPROVED,
     GenerationStatus.REJECTED,
@@ -131,7 +78,7 @@ export class BatchesService {
    * đúng lúc đó bảng theo dõi báo "lỗi hệ thống" cho ảnh đang chờ. Phát hiện
    * lệch thì ghi lại luôn để các màn khác cũng thấy số đúng.
    */
-  async list(campaignId: string, kind: BatchKind = BatchKind.BANNER) {
+  async list(campaignId: string, kind: BatchKind = BatchKind.OUTFIT) {
     const batches = await this.batches.list(campaignId, kind);
     if (!batches.length) return batches;
     const rows = await this.batches.countJobStatuses(batches.map((b) => b.id));
@@ -144,9 +91,10 @@ export class BatchesService {
             .reduce((total, row) => total + row._count._all, 0);
         const completedJobs = sum(BatchesService.SETTLED);
         const failedJobs = sum([GenerationStatus.FAILED]);
+        const actualTotal = (batch as any)._count?.jobs ?? batch.totalJobs;
         const pendingJobs = Math.max(
           0,
-          batch.totalJobs - completedJobs - failedJobs,
+          actualTotal - completedJobs - failedJobs,
         );
         // Lô tạm dừng do người vận hành quyết định, không suy lại từ số job.
         const status =
@@ -163,185 +111,37 @@ export class BatchesService {
         if (
           completedJobs !== batch.completedJobs ||
           failedJobs !== batch.failedJobs ||
+          batch.totalJobs !== actualTotal ||
           status !== batch.status
         )
           await this.batches.syncCounters(batch.id, {
             completedJobs,
             failedJobs,
+            totalJobs: actualTotal,
             status,
           });
-        return { ...batch, completedJobs, failedJobs, pendingJobs, status };
+        return { ...batch, totalJobs: actualTotal, completedJobs, failedJobs, pendingJobs, status };
       }),
     );
   }
 
-  /** Đồng bộ hồ sơ mới vào lô banner đang chạy và enqueue ngay lập tức. */
-  private async syncNewStudentsIntoRunningBatchesLocked(campaignId: string) {
-    const campaign = await this.batches.findCampaign(campaignId);
-    if (!campaign) throw new NotFoundException("Không tìm thấy đợt tốt nghiệp.");
-    const missingTemplates = BANNER_TEMPLATE_ROLES.filter(
-      (role) => !campaign.assets.some((asset) => asset.role === role),
+  /** Đồng bộ hồ sơ mới vào lô banner — đã tắt vì chỉ còn luồng lễ phục. */
+  private async syncNewStudentsIntoRunningBatchesLocked(_campaignId: string) {
+    throw new BadRequestException(
+      "Luồng banner đã ngừng dùng. Hãy dùng Nạp thêm từ API trên Composer lễ phục.",
     );
-    if (missingTemplates.length)
-      throw new BadRequestException("Đợt chưa đủ ảnh mẫu để tạo banner.");
-    const initialScope = await this.batches.findNewEligibleStudentsInRunningBatchScope(
-      campaignId,
-    );
-    if (!initialScope.batchId)
-      return {
-        added: 0,
-        batches: 0,
-        batchIds: [] as string[],
-        reason: "Không có lô banner đang chạy để lấy phạm vi lọc.",
-      };
-    // Fetch fresh API records using exactly the running batch's major scope.
-    // importExternal is idempotent: it only imports student codes not yet in
-    // this campaign, then downloads their source photos while signed URLs are fresh.
-    let imported = 0;
-    try {
-      const result = await this.students.importExternal(campaignId, {
-        majors: initialScope.majorKeys,
-      });
-      imported = result.count;
-    } catch (error) {
-      if (
-        !(error instanceof BadRequestException) ||
-        !error.message.includes("đều đã được nhập")
-      )
-        throw error;
-    }
-    const scoped = await this.batches.findNewEligibleStudentsInRunningBatchScope(
-      campaignId,
-    );
-    if (!scoped.batchId)
-      return {
-        added: 0,
-        batches: 0,
-        batchIds: [] as string[],
-        imported,
-        reason: "Lô đang chạy đã kết thúc trước khi hoàn tất đồng bộ.",
-      };
-    if (!scoped.students.length)
-      return {
-        added: 0,
-        batches: 0,
-        batchIds: [] as string[],
-        reason: "Chưa có sinh viên mới phù hợp với phạm vi lọc của lô đang chạy.",
-      };
-    const maxSize = Math.min(
-      200,
-      Math.max(1, Number(this.config.get("BATCH_MAX_SIZE", "200"))),
-    );
-    const appended = await this.batches.appendNewBannerJobsToRunningBatches(
-      campaignId,
-      scoped.batchId,
-      scoped.students.map((student) => student.id),
-      buildDirectBannerPrompt(campaign.prompt),
-      maxSize,
-    );
-    const jobEntries = appended.flatMap((batch) =>
-      batch.jobIds.map((generationId) => ({ generationId, batchId: batch.id })),
-    );
-    const attempts = Number(this.config.get("GENERATION_MAX_RETRIES", "3"));
-    await this.queue.addBulk(
-      jobEntries.map((job) => ({
-        name: "generate-banner",
-        data: job,
-        opts: {
-          jobId: `generation-${job.generationId}`,
-          attempts,
-          backoff: { type: "exponential", delay: 5000 },
-          priority: 5,
-          removeOnComplete: 1000,
-          removeOnFail: 2000,
-        },
-      })),
-    );
-    await this.audit.write("operator", "batches.sync_new_students", "campaign", campaignId, {
-      students: jobEntries.length,
-      batchIds: appended.map((batch) => batch.id),
-      maxSize,
-    });
-    return {
-      added: jobEntries.length,
-      batches: appended.length,
-      batchIds: appended.map((batch) => batch.id),
-      imported,
-    };
   }
 
-  /**
-   * Tạo và chạy banner cho MỘT sinh viên ngay khi họ đủ hai ảnh — gọi từ
-   * ReviewsService sau khi ảnh ghép được duyệt đạt. Đây là mắt xích "từng
-   * người một": không đợi cả lô ghép áo xong mới tạo banner.
-   *
-   * An toàn khi gọi thừa: sinh viên chưa đủ ảnh, đã có banner, hoặc đợt chưa có
-   * ảnh mẫu thì trả `queued: false` kèm lý do, không ném lỗi — việc duyệt ảnh
-   * ghép đã thành công rồi, không được đổ vỡ vì bước sau.
-   */
+  /** Tự tạo banner sau khi duyệt ảnh ghép — đã tắt. */
   async enqueueBannerForStudent(
-    campaignId: string,
-    studentId: string,
-    actor: string,
+    _campaignId: string,
+    _studentId: string,
+    _actor: string,
   ) {
-    const campaign = await this.batches.findCampaign(campaignId);
-    const hasAllTemplates = BANNER_TEMPLATE_ROLES.every((role) =>
-      campaign?.assets.some((asset) => asset.role === role),
-    );
-    if (!campaign || !hasAllTemplates)
-      return {
-        queued: false as const,
-        reason: "Đợt chưa đủ banner mẫu, mẫu bằng tốt nghiệp và mẫu lễ phục.",
-      };
-    const student = await this.batches.findBannerReadyStudent(
-      campaignId,
-      studentId,
-    );
-    if (!student)
-      return {
-        queued: false as const,
-        reason: "Sinh viên chưa có ảnh gốc hoặc đã có banner.",
-      };
-    const maxSize = Math.min(
-      200,
-      Math.max(1, Number(this.config.get("BATCH_MAX_SIZE", "200"))),
-    );
-    const job = await this.batches.createBannerJobForStudent(
-      campaignId,
-      studentId,
-      buildDirectBannerPrompt(campaign.prompt),
-      maxSize,
-      "Lô banner tự động",
-    );
-    if (!job)
-      return { queued: false as const, reason: "Sinh viên đã có banner." };
-    const attempts = Number(this.config.get("GENERATION_MAX_RETRIES", "3"));
-    await this.queue.add(
-      "generate-banner",
-      { generationId: job.id, batchId: job.batchId },
-      {
-        jobId: `generation-${job.id}`,
-        attempts,
-        backoff: { type: "exponential", delay: 5000 },
-        // Ưu tiên giữa regenerate (1) và lô mới (5): người đang hoàn thiện được
-        // xử lý trước lô mới, đúng tinh thần hai mức ưu tiên ở mục 6 plan.
-        priority: 3,
-        // Trễ ngắn để còn tạm dừng được lô trước khi worker cầm job (và để
-        // smoke test hủy job kịp, không đốt lượt tạo ảnh thật).
-        delay: Math.max(
-          0,
-          Number(this.config.get("BANNER_AUTOSTART_DELAY_MS", "5000")),
-        ),
-        removeOnComplete: 1000,
-        removeOnFail: 2000,
-      },
-    );
-    await this.audit.write(actor, "batch.auto_banner", "generation_job", job.id, {
-      studentId,
-      studentCode: student.studentCode,
-      batchId: job.batchId,
-    });
-    return { queued: true as const, jobId: job.id, batchId: job.batchId };
+    return {
+      queued: false as const,
+      reason: "Luồng banner đã ngừng dùng.",
+    };
   }
 
   async start(id: string) {
@@ -377,9 +177,11 @@ export class BatchesService {
         failedJobs.map((job) => job.id),
       );
     const attempts = Number(this.config.get("GENERATION_MAX_RETRIES", "3"));
+    const jobName =
+      batch.kind === BatchKind.OUTFIT ? "generate-outfit" : "generate-banner";
     await this.queue.addBulk(
       jobs.map((job) => ({
-        name: "generate-banner",
+        name: jobName,
         data: { generationId: job.id, batchId: batch.id },
         opts: {
           jobId: `generation-${job.id}`,
@@ -404,7 +206,7 @@ export class BatchesService {
     return { id, status: BatchStatus.QUEUED, queuedJobs: jobs.length };
   }
 
-  private async startAllLocked(campaignId: string, kind: BatchKind = BatchKind.BANNER) {
+  private async startAllLocked(campaignId: string, kind: BatchKind = BatchKind.OUTFIT) {
     const batches = await this.batches.findReadyBatches(campaignId, kind);
     const results = [];
     for (const batch of batches) results.push(await this.start(batch.id));

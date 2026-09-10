@@ -1,3 +1,4 @@
+import "dotenv/config";
 import "reflect-metadata";
 import { ValidationPipe } from "@nestjs/common";
 import { NestFactory } from "@nestjs/core";
@@ -11,6 +12,7 @@ import fastifyStatic from "@fastify/static";
 import { ConfigService } from "@nestjs/config";
 import { AppModule } from "./app.module";
 import { resolveUploadsRoot } from "./common/storage/storage-path";
+import { resolve } from "node:path";
 
 async function bootstrap() {
   const app = await NestFactory.create<NestFastifyApplication>(
@@ -30,12 +32,20 @@ async function bootstrap() {
     allowedHeaders: ["Content-Type", "Authorization"],
   });
   await app.register(multipart, {
-    limits: { fileSize: 20 * 1024 * 1024, files: 100 },
+    // ZIP cứu ảnh có thể chứa hàng nghìn file gốc; endpoint vẫn stream thẳng xuống đĩa,
+    // không nạp cả gói vào RAM.
+    limits: { fileSize: 5 * 1024 * 1024 * 1024, files: 100 },
   });
   const config = app.get(ConfigService);
   await app.register(fastifyStatic, {
     root: resolveUploadsRoot(config.get<string>("UPLOADS_DIR")),
     prefix: "/files/",
+  });
+  const workspace = process.cwd().toLowerCase().endsWith("backend") ? resolve(process.cwd(), "..") : process.cwd();
+  await app.register(fastifyStatic, {
+    root: resolve(workspace, "failed_img"),
+    prefix: "/led-repair-files/",
+    decorateReply: false,
   });
 
   const document = SwaggerModule.createDocument(

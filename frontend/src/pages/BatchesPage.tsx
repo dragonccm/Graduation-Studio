@@ -135,6 +135,44 @@ export function BatchesPage() {
       setBusyId("");
     }
   };
+
+  const pauseAll = async () => {
+    const active = batches.filter((b) => ["queued", "processing"].includes(b.status));
+    if (!active.length) return;
+    try {
+      setBusyId("all");
+      setError("");
+      for (const b of active) {
+        await api.pauseBatch(b.id);
+      }
+      await refresh();
+    } catch (reason) {
+      setError(
+        reason instanceof Error ? reason.message : "Không tạm dừng được tất cả các lô.",
+      );
+    } finally {
+      setBusyId("");
+    }
+  };
+
+  const resumeAll = async () => {
+    const paused = batches.filter((b) => b.status === "paused");
+    if (!paused.length) return;
+    try {
+      setBusyId("all");
+      setError("");
+      for (const b of paused) {
+        await api.resumeBatch(b.id);
+      }
+      await refresh();
+    } catch (reason) {
+      setError(
+        reason instanceof Error ? reason.message : "Không tiếp tục được tất cả các lô.",
+      );
+    } finally {
+      setBusyId("");
+    }
+  };
   const total = batches.reduce(
     (sum, batch) => sum + (batch.size ?? batch.studentIds.length),
     0,
@@ -189,6 +227,8 @@ export function BatchesPage() {
         onPause={(id) => void changeBatch(id, "pause")}
         onResume={(id) => void changeBatch(id, "resume")}
         onRetry={(id) => void changeBatch(id, "retry")}
+        onPauseAll={() => void pauseAll()}
+        onResumeAll={() => void resumeAll()}
       />
       <div className="readiness-notice">
         <ServerCog size={20} />

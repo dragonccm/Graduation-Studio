@@ -348,7 +348,7 @@ export class BatchesRepository {
     });
   }
 
-  list(campaignId: string, kind: BatchKind = BatchKind.BANNER) {
+  list(campaignId: string, kind: BatchKind = BatchKind.OUTFIT) {
     return this.prisma.generationBatch.findMany({
       where: { campaignId, kind },
       orderBy: { createdAt: "asc" },
@@ -368,7 +368,7 @@ export class BatchesRepository {
 
   syncCounters(
     id: string,
-    data: { completedJobs: number; failedJobs: number; status?: BatchStatus },
+    data: { completedJobs: number; failedJobs: number; totalJobs?: number; status?: BatchStatus },
   ) {
     return this.prisma.generationBatch.update({ where: { id }, data });
   }

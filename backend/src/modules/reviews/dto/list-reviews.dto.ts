@@ -25,7 +25,7 @@ export class ListReviewsDto {
   /** Hàng duyệt ảnh ghép áo tách khỏi hàng duyệt banner. */
   @IsOptional()
   @IsIn(["banner", "outfit"])
-  kind: "banner" | "outfit" = "banner";
+  kind: "banner" | "outfit" = "outfit";
 
   @IsOptional()
   @Type(() => Number)
